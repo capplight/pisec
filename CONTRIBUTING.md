@@ -30,6 +30,9 @@ set TEMP=D:\tmp
 D:\tools\bun\bun.exe run build
 ```
 Tests and `bun run` work from any path; only `--compile` is affected.
+`bun run build` (`scripts/build.ts`) compiles with the same bun that you started it with, even if
+another `bun` comes first on `PATH`, uses absolute paths (folders with spaces are fine) and stops with
+this advice if that bun's path is not ASCII-only.
 
 ## Adding an importer
 1. Create `packages/importers/<vendor>/index.ts` implementing `Importer` from

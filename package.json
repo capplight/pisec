@@ -10,7 +10,7 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit -p .",
     "pisec": "bun packages/cli/main.ts",
-    "build": "bun build --compile --minify packages/cli/main.ts --outfile dist/pisec",
+    "build": "bun scripts/build.ts",
     "fixtures": "bun fixtures/generator/cli.ts",
     "bench": "bun scripts/bench.ts"
   },
