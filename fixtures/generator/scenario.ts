@@ -3,6 +3,7 @@
  * turn them into zip files shaped like the vendors' official exports.
  */
 import { CLAUDE_MODELS, FILLER_EN, FILLER_RU, MODELS, TOPICS, type Topic } from "./corpus.ts";
+import { zlibSync } from "fflate";
 import { Rng } from "./rng.ts";
 
 export type GenKind = "text" | "code" | "thinking" | "image_gen" | "tool";
@@ -75,11 +76,43 @@ function pickTopic(rng: Rng, i: number): Topic {
   return TOPICS[(i + rng.int(0, TOPICS.length - 1)) % TOPICS.length];
 }
 
+/** A real (decodable) small PNG: a solid square of a random colour, padded to `size` bytes with a tEXt chunk. */
 function fakeImage(rng: Rng, size: number): Uint8Array {
-  const b = new Uint8Array(size);
-  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  for (let i = 8; i < size; i++) b[i] = Math.floor(rng.next() * 256);
-  return b;
+  const w = 24, h = 24;
+  const [r, g, b] = [rng.int(40, 220), rng.int(40, 220), rng.int(40, 220)];
+  const raw = new Uint8Array(h * (1 + w * 3));
+  for (let y = 0; y < h; y++) {
+    raw[y * (1 + w * 3)] = 0;
+    for (let x = 0; x < w; x++) raw.set([r, g, b], y * (1 + w * 3) + 1 + x * 3);
+  }
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, w); dv.setUint32(4, h); ihdr.set([8, 2, 0, 0, 0], 8);
+  const pad = Math.max(0, size - 120);
+  const text = new TextEncoder().encode("Comment\0" + "fictional fixture ".repeat(Math.ceil(pad / 18)).slice(0, pad));
+  const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("tEXt", text), chunk("IDAT", zlibSync(raw)), chunk("IEND", new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+
+function chunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  out.set(new TextEncoder().encode(type), 4);
+  out.set(data, 8);
+  let c = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; i++) c = CRC_TABLE[(c ^ out[i]) & 0xff] ^ (c >>> 8);
+  dv.setUint32(8 + data.length, (c ^ 0xffffffff) >>> 0);
+  return out;
 }
 
 function makeConversation(opts: GenOptions, i: number, gen: 1 | 2): GenConversation {
@@ -161,7 +194,10 @@ function makeConversation(opts: GenOptions, i: number, gen: 1 | 2): GenConversat
     if (lastUser && rng.chance(0.25)) {
       const lu = lastUser as GenMessage;
       const old = push({ parent: lu.parent, role: "user", text: lu.text + (topic.lang === "ru" ? " (старая версия)" : " (old version)"), kind: "text" });
-      push({ parent: old.id, role: "assistant", text: topic.lang === "ru" ? "Ответ на старую версию вопроса." : "Answer to the old version.", kind: "text", model });
+      const oldAnswer = push({ parent: old.id, role: "assistant", text: topic.lang === "ru" ? "Ответ на старую версию вопроса." : "Answer to the old version.", kind: "text", model });
+      // the old version was written before the edit
+      old.time = lu.time - 2;
+      oldAnswer.time = lu.time - 1;
     }
   }
 

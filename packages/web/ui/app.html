@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="pisec-token" content="__PISEC_TOKEN__">
+<title>Pisec</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --accent: #2f5d50; --accent-ink: #ffffff; --mark: #ffe58a; --user: #eef3f1; --warn: #8a5a00;
+    --chatgpt: #10a37f; --claude: #c96442; --radius: 10px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161617; --panel: #1f1f21; --ink: #ececee; --muted: #9a9aa2; --line: #333336; --accent: #7fbfaa; --accent-ink: #0f1a16; --mark: #6b5b12; --user: #23302c; --warn: #e0b050; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.5; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .logo { font-weight: 700; font-size: 18px; letter-spacing: .5px; cursor: pointer; margin-right: 4px; }
+  .logo small { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+  input, select, button { font: inherit; color: inherit; }
+  input[type=search], input[type=date], select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  input[type=search] { flex: 1 1 260px; min-width: 180px; }
+  button { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  .muted { color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 10px; }
+  .hit { cursor: pointer; }
+  .hit:hover { border-color: var(--accent); }
+  .hit h3 { margin: 0 0 4px; font-size: 16px; }
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; color: #fff; background: #777; vertical-align: middle; }
+  .badge.chatgpt { background: var(--chatgpt); } .badge.claude { background: var(--claude); }
+  .badge.demo { background: transparent; color: var(--warn); border: 1px solid var(--warn); }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+  .drop { border: 2px dashed var(--line); border-radius: 14px; padding: 36px 20px; text-align: center; background: var(--panel); margin-bottom: 12px; }
+  .drop h2 { margin: 0 0 6px; }
+  body.dragging .overlay { display: flex; }
+  .overlay { display: none; position: fixed; inset: 0; background: rgba(47,93,80,.85); color: #fff; z-index: 20; align-items: center; justify-content: center; font-size: 26px; }
+  .msg { border-radius: var(--radius); padding: 10px 14px; margin: 8px 0; background: var(--panel); border: 1px solid var(--line); }
+  .msg.user { background: var(--user); }
+  .msg .who { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .msg .body { white-space: pre-wrap; word-wrap: break-word; }
+  .msg pre { background: var(--bg); border: 1px solid var(--line); padding: 8px 10px; border-radius: 8px; overflow-x: auto; white-space: pre; }
+  .msg .think { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); font-style: italic; }
+  .msg img { max-width: 260px; max-height: 260px; border-radius: 8px; display: block; margin: 6px 0; }
+  .branch { display: inline-flex; gap: 4px; align-items: center; }
+  .branch button { padding: 0 8px; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 16px; border-radius: 8px; z-index: 30; }
+  .filters { display: none; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+  .filters.open { display: flex; }
+  .banner { background: transparent; border: 1px solid var(--warn); color: var(--warn); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; }
+  .summary { white-space: pre-wrap; font-size: 14px; }
+  a { color: var(--accent); }
+  .lang button.on { background: var(--accent); color: var(--accent-ink); }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; }
+  h2 { font-size: 20px; }
+  .help li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="overlay" id="overlay"></div>
+<header>
+  <div class="logo" id="home">Pisec<small>__PISEC_VERSION__</small></div>
+  <input type="search" id="q" autocomplete="off">
+  <button id="toggleFilters"></button>
+  <span class="lang" id="lang"><button data-l="ru">RU</button><button data-l="en">EN</button></span>
+  <button id="importBtn"></button>
+  <input type="file" id="file" accept=".zip,application/zip" multiple hidden>
+</header>
+<main>
+  <div class="filters" id="filters">
+    <select id="source"><option value="" data-t="allSources"></option><option value="chatgpt">ChatGPT</option><option value="claude">Claude</option></select>
+    <label class="muted" data-t="from"></label><input type="date" id="from">
+    <label class="muted" data-t="to"></label><input type="date" id="to">
+    <select id="role"><option value="" data-t="anyRole"></option><option value="user" data-t="onlyMine"></option><option value="assistant" data-t="onlyAi"></option></select>
+  </div>
+  <div id="banner"></div>
+  <div id="view"></div>
+</main>
+<script>
+"use strict";
+const TOKEN = document.querySelector('meta[name="pisec-token"]').content;
+const I18N = {
+  en: {
+    search: "Search all your AI chats…", filters: "Filters", import: "Import export", allSources: "All sources", from: "From", to: "To",
+    anyRole: "Anyone", onlyMine: "Only my messages", onlyAi: "Only AI answers",
+    dropTitle: "Drop your ChatGPT or Claude export (.zip) here", dropOr: "or", choose: "choose a file", demo: "Try the demo archive",
+    demoNote: "Fictional conversations, nothing of yours. Remove them any time.", demoBanner: "Demo archive is loaded (fictional chats).", removeDemo: "Remove demo",
+    howTitle: "How to get your exports", howChatgpt: "ChatGPT: Settings → Data controls → Export data. The email link lives 24 hours.",
+    howClaude: "Claude: Settings → Privacy → Export data (web or desktop app).", privacy: "Everything stays on this computer: Pisec makes no network requests.",
+    recent: "Recent conversations", nothing: "Nothing found.", results: (n, ms) => `${n} conversations · ${ms} ms`,
+    back: "← Back", copyContext: "Copy context", exportMd: "Export to Markdown", openVendor: "Open at vendor", copied: "Copied to clipboard",
+    copySelected: (n) => `Copy context (${n})`, selectAll: "Select all", importing: "Importing…", imported: "Import finished",
+    user: "You", assistant: "Assistant", system: "System", tool: "Tool", version: (i, n) => `version ${i}/${n}`,
+    attachment: "Attachment", notIncluded: "file not included in the export", thinking: "Thinking", toolCall: "Tool call", toolResult: "Tool result",
+    generated: "Generated image", unknown: "Unsupported content", missing: "not in the latest export",
+    stats: (c, m) => `${c} conversations · ${m} messages`, messages: "messages", error: "Error", untitled: "(untitled)", branches: "branches",
+  },
+  ru: {
+    search: "Поиск по всем чатам с ИИ…", filters: "Фильтры", import: "Импорт экспорта", allSources: "Все источники", from: "С", to: "По",
+    anyRole: "Все сообщения", onlyMine: "Только мои", onlyAi: "Только ответы ИИ",
+    dropTitle: "Перетащите сюда экспорт ChatGPT или Claude (.zip)", dropOr: "или", choose: "выберите файл", demo: "Попробовать на демо-архиве",
+    demoNote: "Выдуманные разговоры, ваших данных там нет. Можно удалить в любой момент.", demoBanner: "Загружен демо-архив (выдуманные чаты).", removeDemo: "Удалить демо",
+    howTitle: "Как выгрузить свои чаты", howChatgpt: "ChatGPT: Настройки → Data controls → Export data. Ссылка в письме живёт 24 часа.",
+    howClaude: "Claude: Настройки → Privacy → Export data (сайт или приложение для компьютера).", privacy: "Всё остаётся на этом компьютере: Pisec не делает сетевых запросов.",
+    recent: "Недавние разговоры", nothing: "Ничего не найдено.", results: (n, ms) => `Разговоров: ${n} · ${ms} мс`,
+    back: "← Назад", copyContext: "Скопировать контекст", exportMd: "Экспорт в Markdown", openVendor: "Открыть у вендора", copied: "Скопировано в буфер обмена",
+    copySelected: (n) => `Скопировать контекст (${n})`, selectAll: "Выбрать все", importing: "Импортирую…", imported: "Импорт завершён",
+    user: "Вы", assistant: "Ассистент", system: "Система", tool: "Инструмент", version: (i, n) => `версия ${i}/${n}`,
+    attachment: "Вложение", notIncluded: "файла нет в экспорте", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
+    generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", missing: "нет в последнем экспорте",
+    stats: (c, m) => `Разговоров: ${c} · сообщений: ${m}`, messages: "сообщ.", error: "Ошибка", untitled: "(без названия)", branches: "ветки",
+  },
+};
+let lang = localStorage.getItem("pisec-lang") || ((navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en");
+const T = (k, ...a) => { const v = I18N[lang][k]; return typeof v === "function" ? v(...a) : (v ?? k); };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SRC = { chatgpt: "ChatGPT", claude: "Claude" };
+const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString(lang === "ru" ? "ru-RU" : "en-GB", { year: "numeric", month: "short", day: "numeric" }) : "";
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString(lang === "ru" ? "ru-RU" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "X-Pisec-Token": TOKEN, ...(opts.headers || {}) } });
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  return data;
+}
+
+function toast(msg) {
+  const d = document.createElement("div");
+  d.className = "toast"; d.textContent = msg; document.body.appendChild(d);
+  setTimeout(() => d.remove(), 2200);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  toast(T("copied"));
+}
+
+function applyStatic() {
+  document.documentElement.lang = lang;
+  $("#q").placeholder = T("search");
+  $("#toggleFilters").textContent = T("filters");
+  $("#importBtn").textContent = T("import");
+  $("#overlay").textContent = T("dropTitle");
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = T(el.dataset.t); });
+  document.querySelectorAll("#lang button").forEach((b) => b.classList.toggle("on", b.dataset.l === lang));
+}
+
+let stats = null;
+async function refreshStats() {
+  stats = await api("/api/stats");
+  const b = $("#banner");
+  b.innerHTML = stats.demo_conversations ? `<div class="banner"><span>${esc(T("demoBanner"))}</span><span class="spacer"></span><button id="rmDemo">${esc(T("removeDemo"))}</button></div>` : "";
+  if (stats.demo_conversations) $("#rmDemo").onclick = async () => { await api("/api/demo/remove", { method: "POST" }); await refreshStats(); route(); };
+}
+
+// ---------------------------------------------------------------- views
+function badge(src) { return `<span class="badge ${esc(src)}">${esc(SRC[src] || src)}</span>`; }
+
+function snippetHtml(sn) {
+  let out = "", pos = 0;
+  for (const [a, b] of sn.marks) { out += esc(sn.text.slice(pos, a)) + "<mark>" + esc(sn.text.slice(a, b)) + "</mark>"; pos = b; }
+  return out + esc(sn.text.slice(pos));
+}
+
+async function showHome() {
+  const v = $("#view");
+  if (!stats.conversations) {
+    v.innerHTML = `
+      <div class="drop" id="dropzone">
+        <h2>${esc(T("dropTitle"))}</h2>
+        <p class="muted">${esc(T("dropOr"))} <a href="#" id="pick">${esc(T("choose"))}</a></p>
+        <p><button class="primary" id="demoBtn">${esc(T("demo"))}</button></p>
+        <p class="muted">${esc(T("demoNote"))}</p>
+      </div>
+      <div class="card help"><h3>${esc(T("howTitle"))}</h3><ul><li>${esc(T("howChatgpt"))}</li><li>${esc(T("howClaude"))}</li></ul><p class="muted">${esc(T("privacy"))}</p></div>`;
+    $("#pick").onclick = (e) => { e.preventDefault(); $("#file").click(); };
+    $("#demoBtn").onclick = loadDemo;
+    return;
+  }
+  const list = await api("/api/conversations?limit=50");
+  v.innerHTML = `<div class="row"><h2>${esc(T("recent"))}</h2><span class="spacer"></span><span class="muted">${esc(T("stats", stats.conversations, stats.messages))}</span></div>` +
+    list.map((c) => `<div class="card hit" data-id="${esc(c.id)}"><h3>${esc(c.title || T("untitled"))}</h3><div class="row muted">${badge(c.source)} ${c.is_demo ? `<span class="badge demo">demo</span>` : ""}<span>${esc(fmtDate(c.updated_at))}</span><span>· ${c.message_count} ${esc(T("messages"))}</span>${c.missing ? `<span>· ${esc(T("missing"))}</span>` : ""}</div></div>`).join("");
+  v.querySelectorAll(".hit").forEach((el) => el.onclick = () => go({ c: el.dataset.id }));
+}
+
+async function loadDemo() {
+  toast(T("importing"));
+  await api("/api/demo", { method: "POST" });
+  await refreshStats();
+  route();
+}
+
+let lastHits = [];
+async function showSearch(params) {
+  const v = $("#view");
+  const qs = new URLSearchParams({ q: params.q, source: params.source || "", from: params.from || "", to: params.to || "", role: params.role || "", limit: "50" });
+  const r = await api("/api/search?" + qs);
+  lastHits = r.hits;
+  if (!r.hits.length) { v.innerHTML = `<p class="muted">${esc(T("nothing"))}</p>`; return; }
+  v.innerHTML = `<div class="row" style="margin-bottom:10px"><span class="muted">${esc(T("results", r.total, r.took_ms))}</span><span class="spacer"></span>
+      <label class="chk"><input type="checkbox" id="selAll"> ${esc(T("selectAll"))}</label><button id="copySel" disabled>${esc(T("copySelected", 0))}</button></div>` +
+    r.hits.map((h, i) => `<div class="card hit" data-i="${i}"><div class="row"><input type="checkbox" class="sel" data-i="${i}"><h3 style="margin:0">${esc(h.title || T("untitled"))}</h3></div>
+      <div class="row muted">${badge(h.source)}<span>${esc(fmtDate(h.message_created_at || h.conversation_created_at))}</span>${h.role ? `<span>· ${esc(T(h.role))}</span>` : ""}</div>
+      <div>${snippetHtml(h.snippet)}</div></div>`).join("");
+  const sel = () => [...v.querySelectorAll(".sel:checked")].map((c) => lastHits[+c.dataset.i]);
+  const upd = () => { const n = sel().length; const b = $("#copySel"); b.disabled = !n; b.textContent = T("copySelected", n); };
+  v.querySelectorAll(".sel").forEach((c) => { c.onclick = (e) => e.stopPropagation(); c.onchange = upd; });
+  $("#selAll").onchange = (e) => { v.querySelectorAll(".sel").forEach((c) => c.checked = e.target.checked); upd(); };
+  $("#copySel").onclick = async () => {
+    const hits = sel();
+    const messageIds = {}; hits.forEach((h) => { if (h.message_id) messageIds[h.conversation_id] = [h.message_id]; });
+    const res = await api("/api/context", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: hits.map((h) => h.conversation_id), messageIds, topic: params.q, lang }) });
+    copyText(res.text);
+  };
+  v.querySelectorAll(".hit").forEach((el) => el.onclick = () => { const h = lastHits[+el.dataset.i]; go({ c: h.conversation_id, m: h.message_id || "" }); });
+}
+
+// Branch-aware conversation view
+let current = null; // { conv, blobs, choice: Map(parentId -> childId) }
+function children(conv) {
+  const m = new Map();
+  for (const msg of conv.messages) { const k = msg.parent ?? "__root"; if (!m.has(k)) m.set(k, []); m.get(k).push(msg); }
+  return m;
+}
+function pathFor(conv, choice, kids) {
+  const byId = new Map(conv.messages.map((m) => [m.id, m]));
+  const onActive = new Set(); let cur = byId.get(conv.active_leaf);
+  while (cur) { onActive.add(cur.id); cur = cur.parent ? byId.get(cur.parent) : null; }
+  const out = []; let key = "__root";
+  for (let guard = 0; guard < 100000; guard++) {
+    const ks = kids.get(key); if (!ks || !ks.length) break;
+    let next = ks.find((k) => k.id === choice.get(key)) || ks.find((k) => onActive.has(k.id)) || ks[ks.length - 1];
+    out.push({ msg: next, siblings: ks });
+    key = next.id;
+  }
+  return out;
+}
+
+function partHtml(p, blobs) {
+  switch (p.type) {
+    case "text": return `<div class="body">${esc(p.text)}</div>`;
+    case "code": return `<pre><code>${esc(p.text)}</code></pre>`;
+    case "thinking": return `<div class="think">${esc(T("thinking"))}: ${esc(p.text)}</div>`;
+    case "attachment": case "image_generated": {
+      const ok = blobs[p.ref];
+      if (ok && (!p.mime || p.mime.startsWith("image/") || p.type === "image_generated")) return `<img alt="${esc(p.name || T("attachment"))}" src="/api/blob?ref=${encodeURIComponent(p.ref)}" onerror="this.replaceWith(document.createTextNode('[' + this.alt + ']'))">${p.prompt ? `<div class="muted">${esc(p.prompt)}</div>` : ""}`;
+      return `<div class="muted">[${esc(p.type === "image_generated" ? T("generated") : T("attachment"))}: ${esc(p.name || p.prompt || p.ref)}${ok ? "" : " — " + esc(T("notIncluded"))}]</div>`;
+    }
+    case "tool_call": return `<div class="muted">${esc(T("toolCall"))}: <code>${esc(p.name)}</code></div><pre>${esc(typeof p.input === "string" ? p.input : JSON.stringify(p.input, null, 2))}</pre>`;
+    case "tool_result": return `<div class="muted">${esc(T("toolResult"))}${p.name ? " (" + esc(p.name) + ")" : ""}</div><pre>${esc(p.text ?? JSON.stringify(p.output))}</pre>`;
+    case "citation": return `<div class="muted">↳ ${esc(p.title || "")} ${p.url ? `<span>${esc(p.url)}</span>` : ""}</div>`;
+    case "audio": return `<div class="body">[audio] ${esc(p.transcript || "")}</div>`;
+    default: return `<div class="muted">[${esc(T("unknown"))}]</div>`;
+  }
+}
+
+async function showConversation(id, focusMsg) {
+  const r = await api("/api/conversation?id=" + encodeURIComponent(id));
+  current = { conv: r.conversation, blobs: r.blobs, choice: new Map() };
+  // when opened from a search hit on a side branch, select that branch
+  if (focusMsg) {
+    const byId = new Map(current.conv.messages.map((m) => [m.id, m]));
+    let cur = byId.get(focusMsg);
+    while (cur) { current.choice.set(cur.parent ?? "__root", cur.id); cur = cur.parent ? byId.get(cur.parent) : null; }
+  }
+  renderConversation(focusMsg);
+}
+
+function renderConversation(focusMsg) {
+  const { conv, blobs, choice } = current;
+  const kids = children(conv);
+  const path = pathFor(conv, choice, kids);
+  const v = $("#view");
+  const meta = conv.meta || {};
+  v.innerHTML = `<div class="row" style="margin-bottom:8px"><button id="back">${esc(T("back"))}</button><span class="spacer"></span>
+      <button id="ctx">${esc(T("copyContext"))}</button><button id="md">${esc(T("exportMd"))}</button>${conv.url ? `<a href="${esc(conv.url)}" target="_blank" rel="noopener noreferrer">${esc(T("openVendor"))}</a>` : ""}</div>
+    <div class="card"><h2 style="margin:0 0 4px">${esc(conv.title || T("untitled"))}</h2><div class="row muted">${badge(conv.source)}${meta.demo ? `<span class="badge demo">demo</span>` : ""}<span>${esc(fmtTime(conv.created_at))}</span><span>· ${conv.messages.length} ${esc(T("messages"))}</span>${meta.missing_in_latest_export ? `<span>· ${esc(T("missing"))}</span>` : ""}</div></div>` +
+    path.map(({ msg, siblings }) => {
+      const i = siblings.indexOf(msg);
+      const sw = siblings.length > 1 ? `<span class="branch"><button data-k="${esc(msg.parent ?? "__root")}" data-d="-1" ${i === 0 ? "disabled" : ""}>‹</button>${esc(T("version", i + 1, siblings.length))}<button data-k="${esc(msg.parent ?? "__root")}" data-d="1" ${i === siblings.length - 1 ? "disabled" : ""}>›</button></span>` : "";
+      return `<div class="msg ${esc(msg.role)}" id="m-${esc(msg.id)}"><div class="who"><b>${esc(T(msg.role))}</b>${msg.model ? `<span>${esc(msg.model)}</span>` : ""}<span>${esc(fmtTime(msg.created_at))}</span><span class="spacer"></span>${sw}</div>${msg.content.map((p) => partHtml(p, blobs)).join("")}</div>`;
+    }).join("");
+  $("#back").onclick = () => history.back();
+  $("#ctx").onclick = async () => {
+    const res = await api("/api/context", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [conv.id], lang }) });
+    copyText(res.text);
+  };
+  $("#md").onclick = async () => {
+    const r = await fetch(`/api/export.md?id=${encodeURIComponent(conv.id)}&lang=${lang}&branches=all`, { headers: { "X-Pisec-Token": TOKEN } });
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = (conv.title || "conversation").replace(/[\\/:*?"<>|]+/g, "").slice(0, 80) + ".md";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  v.querySelectorAll(".branch button").forEach((b) => b.onclick = () => {
+    const ks = kids.get(b.dataset.k); const curId = path.find((p) => (p.msg.parent ?? "__root") === b.dataset.k).msg.id;
+    const idx = ks.findIndex((k) => k.id === curId) + Number(b.dataset.d);
+    if (ks[idx]) { choice.set(b.dataset.k, ks[idx].id); renderConversation(); }
+  });
+  if (focusMsg) { const el = document.getElementById("m-" + focusMsg); if (el) el.scrollIntoView({ block: "center" }); }
+}
+
+// ---------------------------------------------------------------- import
+async function importFiles(files) {
+  for (const f of files) {
+    toast(T("importing") + " " + f.name);
+    const r = await fetch("/api/import", { method: "POST", headers: { "X-Pisec-Token": TOKEN, "X-Filename": encodeURIComponent(f.name), "content-type": "application/zip" }, body: f });
+    const s = await r.json();
+    const msg = s.ok
+      ? `${T("imported")}: ${SRC[s.source] || s.source} — ${s.conversations} (${s.newConversations} new), +${s.newMessages} ${T("messages")}${s.warnings.length ? `, ${s.warnings.length} warnings` : ""}`
+      : `${T("error")}: ${f.name}: ${s.error}`;
+    alert(msg);
+  }
+  await refreshStats();
+  route();
+}
+$("#importBtn").onclick = () => $("#file").click();
+$("#file").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+window.addEventListener("dragleave", (e) => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging"); const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) importFiles(fs); });
+
+// ---------------------------------------------------------------- routing
+function go(params, replace = false) {
+  const h = "#" + new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
+  if (replace) history.replaceState(null, "", h); else history.pushState(null, "", h);
+  route();
+}
+function readParams() { return Object.fromEntries(new URLSearchParams(location.hash.slice(1))); }
+async function route() {
+  const p = readParams();
+  try {
+    if (p.c) return await showConversation(p.c, p.m);
+    if (p.q) { $("#q").value = p.q; return await showSearch(p); }
+    $("#q").value = "";
+    await showHome();
+  } catch (e) { $("#view").innerHTML = `<p>${esc(T("error"))}: ${esc(e.message)}</p>`; }
+}
+window.addEventListener("popstate", route);
+let debounce;
+const searchParams = () => ({ q: $("#q").value.trim(), source: $("#source").value, from: $("#from").value, to: $("#to").value, role: $("#role").value });
+$("#q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(() => { const s = searchParams(); s.q ? go(s, readParams().q !== undefined) : go({}); }, 250); });
+["#source", "#from", "#to", "#role"].forEach((s) => $(s).addEventListener("change", () => { const p = searchParams(); if (p.q) go(p, true); }));
+$("#toggleFilters").onclick = () => $("#filters").classList.toggle("open");
+$("#home").onclick = () => go({});
+document.querySelectorAll("#lang button").forEach((b) => b.onclick = () => { lang = b.dataset.l; localStorage.setItem("pisec-lang", lang); applyStatic(); route(); });
+
+applyStatic();
+refreshStats().then(route);
+</script>
+</body>
+</html>
