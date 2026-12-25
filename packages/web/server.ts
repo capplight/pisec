@@ -106,9 +106,13 @@ export function startServer(o: ServerOptions): RunningServer {
   const token = o.token ?? randomBytes(24).toString("hex");
   let port = 0;
 
-  const server = Bun.serve({
+  const serve = () => Bun.serve({
     hostname: "127.0.0.1",
     port: o.port ?? 0,
+    // QA2-2: with `development: false` Bun on Windows lets a second process bind the same port
+    // (two LISTENING sockets, all requests go to the first). An explicit `reusePort: false`
+    // makes the second bind fail with EADDRINUSE.
+    reusePort: false,
     maxRequestBodySize: MAX_UPLOAD,
     // Never Bun's debug error page: it shows the stack, source and the working directory.
     development: false,
@@ -154,6 +158,13 @@ export function startServer(o: ServerOptions): RunningServer {
       }
     },
   });
+  let server: ReturnType<typeof serve>;
+  try {
+    server = serve();
+  } catch (e) {
+    archive.close(); // port in use: do not keep the archive open
+    throw e;
+  }
   port = server.port!;
   return {
     url: `http://127.0.0.1:${port}/?t=${token}`,
