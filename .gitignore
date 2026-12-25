@@ -1,0 +1,21 @@
+# секреты и окружение
+.env
+.env.*
+*.key
+*.pem
+# реальные чаты и экспорты пользователей никогда не коммитим
+/data/
+/exports/
+/archive/
+*.sqlite
+*.sqlite3
+*.db
+conversations*.json
+*takeout*
+# сборка и зависимости
+node_modules/
+dist/
+build/
+target/
+.vercel
+*.log
