@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Archive } from "../core/src/archive.ts";
+import { isCalendarDate } from "../core/src/dates.ts";
 import { activeBranch, type OcaConversation, type OcaMessage } from "../core/src/oca.ts";
 import { cutMasked, makePiiTransform, resolvePiiMode, type PiiMode } from "../core/src/pii.ts";
 import { fmtDate, renderMarkdown, renderPart, sourceName } from "../core/src/render.ts";
@@ -92,7 +93,7 @@ const charsForTokens = (t: number) => t * 3;
 function dateArg(a: Json, name: string): string | null {
   const v = a[name];
   if (v === undefined || v === null || v === "") return null;
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(v) || Number.isNaN(Date.parse(v))) {
+  if (typeof v !== "string" || !isCalendarDate(v)) {
     throw new Error(`${name} must be a date like 2024-05-31`);
   }
   return v;

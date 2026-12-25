@@ -11,6 +11,7 @@
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { Archive } from "../core/src/archive.ts";
+import { isCalendarDate } from "../core/src/dates.ts";
 import { importDemo } from "../core/src/demo.ts";
 import { importZip } from "../core/src/import.ts";
 import { resolvePiiMode } from "../core/src/pii.ts";
@@ -63,7 +64,7 @@ function intParam(q: URLSearchParams, name: string, def: number, min: number, ma
 function dateParam(q: URLSearchParams, name: string): string | null {
   const v = q.get(name);
   if (!v) return null;
-  if (!/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(v) || Number.isNaN(Date.parse(v))) throw new ClientError(`${name} must be a date like 2024-05-31`);
+  if (!isCalendarDate(v)) throw new ClientError(`${name} must be a date like 2024-05-31`);
   return v;
 }
 

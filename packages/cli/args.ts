@@ -1,4 +1,5 @@
 /** Tiny argument parser: positional args, --flag, --key value, --key=value. */
+import { isCalendarDate } from "../core/src/dates.ts";
 export interface Args {
   _: string[];
   flags: Record<string, string | true>;
@@ -65,9 +66,6 @@ export function choiceFlag<T extends string>(v: string | true | undefined, name:
 export function dateFlag(v: string | true | undefined, name: string): string | undefined {
   const s = str(v);
   if (s === undefined) return undefined;
-  const m = /^(\d{4})-(\d{2})-(\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.exec(s);
-  const d = m ? new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`) : null;
-  const real = !!d && !Number.isNaN(d.getTime()) && d.getUTCMonth() + 1 === Number(m![2]) && d.getUTCDate() === Number(m![3]);
-  if (!real || (m![4] && Number.isNaN(Date.parse(s)))) throw new UsageError(`--${name} must be a date like 2024-05-31, got "${s}"`);
+  if (!isCalendarDate(s)) throw new UsageError(`--${name} must be a date like 2024-05-31, got "${s}"`);
   return s;
 }
