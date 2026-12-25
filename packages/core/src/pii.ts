@@ -114,5 +114,25 @@ export function cutMasked(s: string, n: number): string {
   if (open >= 0 && n - open < 9) {
     for (const l of MASK_LABELS) if (s.startsWith(l, open) && open + l.length > n) return s.slice(0, open);
   }
-  return s.slice(0, n);
+  return s.slice(0, graphemeStart(s, n));
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * QA3-5: the largest grapheme boundary <= n, so a cut never leaves half of a surrogate pair
+ * ("\uD83D" shows as "�") or splits a ZWJ emoji, a flag or a letter with a combining mark.
+ * Only a short window around n is segmented: the cost does not depend on the text length.
+ */
+function graphemeStart(s: string, n: number): number {
+  if (n <= 0 || n >= s.length) return Math.max(0, Math.min(n, s.length));
+  const from = Math.max(0, n - 64);
+  let start = from;
+  for (const g of graphemes.segment(s.slice(from, Math.min(s.length, n + 64)))) {
+    if (from + g.index > n) break;
+    start = from + g.index;
+  }
+  // the window may begin inside a grapheme: never return less than a plain surrogate-safe cut
+  if (start === from && from > 0) return /[\uD800-\uDBFF]/.test(s[n - 1]) ? n - 1 : n;
+  return start;
 }
