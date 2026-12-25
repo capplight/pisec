@@ -48,6 +48,29 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
+/** A problem with the request itself: answered with 400 and this message. */
+class ClientError extends Error {}
+
+/** Integer query parameter within [min, max]; absent → default; anything else → 400. */
+function intParam(q: URLSearchParams, name: string, def: number, min: number, max: number): number {
+  const v = q.get(name);
+  if (v === null || v === "") return def;
+  if (!/^\d+$/.test(v)) throw new ClientError(`${name} must be a whole number`);
+  return Math.min(Math.max(Number(v), min), max);
+}
+
+/** JSON object body; anything else → 400. */
+async function jsonBody(req: Request): Promise<Record<string, unknown>> {
+  let v: unknown;
+  try {
+    v = JSON.parse(await req.text());
+  } catch {
+    throw new ClientError("request body is not valid JSON");
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new ClientError("request body must be a JSON object");
+  return v as Record<string, unknown>;
+}
+
 function plain(text: string, status: number): Response {
   return new Response(text, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
@@ -117,7 +140,9 @@ export function startServer(o: ServerOptions): RunningServer {
       try {
         return await handleApi(req, url, archive, o);
       } catch (e) {
-        return json({ error: (e as Error).message }, 500);
+        if (e instanceof ClientError) return json({ error: e.message }, 400);
+        process.stderr.write(`pisec serve: ${req.method} ${url.pathname} failed: ${(e as Error)?.message ?? e}\n`);
+        return json({ error: "internal error" }, 500);
       }
     },
   });
@@ -144,12 +169,12 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
     return json(search(a.db, {
       query: q.get("q") ?? "", source: q.get("source") || null, from: q.get("from") || null, to: q.get("to") || null,
       role: role === "user" || role === "assistant" ? role : null,
-      limit: Number(q.get("limit") ?? 30), offset: Number(q.get("offset") ?? 0),
+      limit: intParam(q, "limit", 30, 1, 200), offset: intParam(q, "offset", 0, 0, 1_000_000),
     }));
   }
 
   if (GET && p === "/api/conversations") {
-    return json(a.listConversations({ source: q.get("source") || undefined, limit: Number(q.get("limit") ?? 50), offset: Number(q.get("offset") ?? 0) }));
+    return json(a.listConversations({ source: q.get("source") || undefined, limit: intParam(q, "limit", 50, 1, 1000), offset: intParam(q, "offset", 0, 0, 1_000_000_000) }));
   }
 
   if (GET && p === "/api/conversation") {
@@ -181,7 +206,12 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
 
   if (POST && p === "/api/import") {
     const bytes = new Uint8Array(await req.arrayBuffer());
-    const filename = decodeURIComponent(req.headers.get("x-filename") ?? "upload.zip");
+    let filename: string;
+    try {
+      filename = decodeURIComponent(req.headers.get("x-filename") ?? "upload.zip");
+    } catch {
+      throw new ClientError("X-Filename is not a valid URI-encoded name");
+    }
     const s = importZip(a, bytes, { filename });
     return json(s, s.ok ? 200 : 400);
   }
@@ -190,11 +220,14 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
   if (POST && p === "/api/demo/remove") return json({ removed: a.deleteDemo() });
 
   if (POST && p === "/api/context") {
-    const body = (await req.json()) as { ids?: string[]; messageIds?: Record<string, string[]>; topic?: string; lang?: string; pii?: string };
-    const items = (body.ids ?? []).slice(0, 50)
+    const body = (await jsonBody(req)) as { ids?: unknown; messageIds?: Record<string, string[]>; topic?: string; lang?: string; pii?: string };
+    if (body.ids !== undefined && (!Array.isArray(body.ids) || !body.ids.every((x) => typeof x === "string"))) throw new ClientError("ids must be an array of strings");
+    if (body.messageIds !== undefined && (typeof body.messageIds !== "object" || body.messageIds === null)) throw new ClientError("messageIds must be an object");
+    if (body.topic !== undefined && typeof body.topic !== "string") throw new ClientError("topic must be a string");
+    const items = ((body.ids as string[] | undefined) ?? []).slice(0, 50)
       .map((id) => a.getConversation(id))
       .filter((c): c is NonNullable<typeof c> => c !== null)
-      .map((c) => ({ conversation: c, messageIds: body.messageIds?.[c.id] }));
+      .map((c) => { const m = body.messageIds?.[c.id]; return { conversation: c, messageIds: Array.isArray(m) ? m.filter((x) => typeof x === "string") : undefined }; });
     const mode = resolvePiiMode(body.pii, a.getSetting("pii_context"));
     const r = maskedContextPack(items, { lang: body.lang === "ru" ? "ru" : "en", topic: body.topic || undefined, pii: mode });
     return json({ text: r.text, conversations: items.length, pii: mode, masked: r.masked });
@@ -204,7 +237,7 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
     return json({ pii_context: resolvePiiMode(null, a.getSetting("pii_context")), pii_mcp: resolvePiiMode(null, a.getSetting("pii_mcp")) });
   }
   if (POST && p === "/api/settings") {
-    const body = (await req.json()) as Record<string, string>;
+    const body = await jsonBody(req);
     for (const k of ["pii_context", "pii_mcp"]) if (body[k] === "mask" || body[k] === "off") a.setSetting(k, body[k]);
     return json({ pii_context: resolvePiiMode(null, a.getSetting("pii_context")), pii_mcp: resolvePiiMode(null, a.getSetting("pii_mcp")) });
   }

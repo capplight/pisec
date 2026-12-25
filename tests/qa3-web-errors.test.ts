@@ -47,3 +47,33 @@ describe("QA-3: malformed Host header", () => {
     expect(r.status).toBe(200);
   });
 });
+
+describe("QA-11: client errors are 400, not 500", () => {
+  const H = () => ({ "X-Pisec-Token": srv.token, "content-type": "application/json" });
+  const base = () => `http://127.0.0.1:${srv.port}`;
+  const cases: [string, string, RequestInit | undefined][] = [
+    ["invalid JSON in /api/context", "/api/context", { method: "POST", body: "not json" }],
+    ["null in /api/context", "/api/context", { method: "POST", body: "null" }],
+    ["ids is not an array", "/api/context", { method: "POST", body: JSON.stringify({ ids: "x" }) }],
+    ["invalid JSON in /api/settings", "/api/settings", { method: "POST", body: "{" }],
+    ["null in /api/settings", "/api/settings", { method: "POST", body: "null" }],
+    ["limit=abc in /api/conversations", "/api/conversations?limit=abc", undefined],
+    ["offset=-1 in /api/conversations", "/api/conversations?offset=-1", undefined],
+    ["limit=abc in /api/search", "/api/search?q=x&limit=abc", undefined],
+    ["broken X-Filename", "/api/import", { method: "POST", body: "PK", headers: { "x-filename": "%E0%A4%A" } }],
+  ];
+  for (const [name, path, init] of cases) {
+    test(name, async () => {
+      const r = await fetch(base() + path, { ...init, headers: { ...H(), ...(init?.headers as Record<string, string> | undefined) } });
+      expect(r.status).toBe(400);
+      const body = await r.json();
+      expect(typeof body.error).toBe("string");
+      noLeak(JSON.stringify(body));
+    });
+  }
+
+  test("valid numbers still work", async () => {
+    const r = await fetch(base() + "/api/conversations?limit=5&offset=0", { headers: H() });
+    expect(r.status).toBe(200);
+  });
+});
