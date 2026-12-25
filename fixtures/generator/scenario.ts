@@ -72,8 +72,9 @@ export function generateConversations(opts: GenOptions): GenConversation[] {
 }
 
 function pickTopic(rng: Rng, i: number): Topic {
-  if (i === 0) return TOPICS[0]; // vacation fact always first
-  return TOPICS[(i + rng.int(0, TOPICS.length - 1)) % TOPICS.length];
+  // the first conversations cover every topic once (vacation fact first), then random
+  if (i < TOPICS.length) return TOPICS[i];
+  return TOPICS[rng.int(0, TOPICS.length - 1)];
 }
 
 /** A real (decodable) small PNG: a solid square of a random colour, padded to `size` bytes with a tEXt chunk. */
@@ -153,7 +154,8 @@ function makeConversation(opts: GenOptions, i: number, gen: 1 | 2): GenConversat
     let lastUser: GenMessage | null = null;
     topic.turns.forEach(([u, a], k) => {
       const atts: GenAttachment[] = [];
-      if (k === 0 && rng.chance(0.35)) {
+      // conversation 1 always has a missing attachment, conversation 2 an included one
+      if (k === 0 && (rng.chance(0.35) || i === 1 || i === 2)) {
         const fid = rng.hex(24);
         const style = rng.chance(0.5) ? "file-service" : "sediment";
         atts.push({
@@ -162,7 +164,7 @@ function makeConversation(opts: GenOptions, i: number, gen: 1 | 2): GenConversat
           mime: "image/png",
           bytes: fakeImage(rng, rng.int(64, 512)),
           style,
-          included: !rng.chance(0.2),
+          included: (() => { const miss = rng.chance(0.2); return i === 1 ? false : i === 2 ? true : !miss; })(),
         });
       }
       const user = push({ parent, role: "user", text: u, kind: "text", attachments: atts });

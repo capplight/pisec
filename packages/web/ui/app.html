@@ -101,6 +101,9 @@ const I18N = {
     user: "You", assistant: "Assistant", system: "System", tool: "Tool", version: (i, n) => `version ${i}/${n}`,
     attachment: "Attachment", notIncluded: "file not included in the export", thinking: "Thinking", toolCall: "Tool call", toolResult: "Tool result",
     generated: "Generated image", unknown: "Unsupported content", missing: "not in the latest export",
+    privacyTitle: "Privacy filter", piiContext: "Mask personal data in \u201cCopy context\u201d", piiMcp: "Mask personal data for Claude (MCP)",
+    piiNote: "E-mails, phone numbers, card numbers and API keys are replaced with [email], [phone], [card], [api-key]. Names and addresses are not detected yet.",
+    maskedN: (n) => `, personal data masked: ${n}`,
     connectTitle: "Use your archive from Claude (MCP)", connectDesktop: "Connect to Claude Desktop", connectCode: "Claude Code: run this command",
     connected: (f) => `Done: ${f} updated (a backup was made). Restart Claude Desktop.`, copy: "Copy",
     connectNote: "Claude will search the archive on your computer; personal data (emails, phones, cards, keys) is masked by default.",
@@ -119,6 +122,9 @@ const I18N = {
     user: "Вы", assistant: "Ассистент", system: "Система", tool: "Инструмент", version: (i, n) => `версия ${i}/${n}`,
     attachment: "Вложение", notIncluded: "файла нет в экспорте", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
     generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", missing: "нет в последнем экспорте",
+    privacyTitle: "Фильтр личных данных", piiContext: "Скрывать личные данные в «Скопировать контекст»", piiMcp: "Скрывать личные данные для Claude (MCP)",
+    piiNote: "Почта, телефоны, номера карт и ключи API заменяются на [email], [phone], [card], [api-key]. Имена и адреса пока не распознаются.",
+    maskedN: (n) => `, скрыто личных данных: ${n}`,
     connectTitle: "Архив в Claude (MCP)", connectDesktop: "Подключить к Claude Desktop", connectCode: "Claude Code: выполните команду",
     connected: (f) => `Готово: обновлён ${f} (сделана резервная копия). Перезапустите Claude Desktop.`, copy: "Копировать",
     connectNote: "Claude будет искать в архиве на вашем компьютере; личные данные (почта, телефоны, карты, ключи) по умолчанию скрываются.",
@@ -147,10 +153,10 @@ function toast(msg) {
   setTimeout(() => d.remove(), 2200);
 }
 
-async function copyText(text) {
+async function copyText(text, extra = "") {
   try { await navigator.clipboard.writeText(text); }
   catch { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
-  toast(T("copied"));
+  toast(T("copied") + extra);
 }
 
 function applyStatic() {
@@ -180,6 +186,22 @@ function snippetHtml(sn) {
   return out + esc(sn.text.slice(pos));
 }
 
+async function privacyCard() {
+  const st = await api("/api/settings");
+  const d = document.createElement("div");
+  d.className = "card";
+  d.innerHTML = `<h3>${esc(T("privacyTitle"))}</h3>
+    <p><label class="chk"><input type="checkbox" id="piiCtx" ${st.pii_context === "mask" ? "checked" : ""}> ${esc(T("piiContext"))}</label></p>
+    <p><label class="chk"><input type="checkbox" id="piiMcp" ${st.pii_mcp === "mask" ? "checked" : ""}> ${esc(T("piiMcp"))}</label></p>
+    <p class="muted">${esc(T("piiNote"))}</p>`;
+  const save = () => api("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pii_context: d.querySelector("#piiCtx").checked ? "mask" : "off", pii_mcp: d.querySelector("#piiMcp").checked ? "mask" : "off" }) });
+  d.querySelector("#piiCtx").onchange = save;
+  d.querySelector("#piiMcp").onchange = save;
+  return d;
+}
+
+function maskedTotal(res) { return res.masked ? Object.values(res.masked).reduce((a, b) => a + b, 0) : 0; }
+
 async function connectCard() {
   const cfg = await api("/api/mcp-config");
   const d = document.createElement("div");
@@ -206,6 +228,7 @@ async function showHome() {
     $("#pick").onclick = (e) => { e.preventDefault(); $("#file").click(); };
     $("#demoBtn").onclick = loadDemo;
     v.appendChild(await connectCard());
+    v.appendChild(await privacyCard());
     return;
   }
   const list = await api("/api/conversations?limit=50");
@@ -213,6 +236,7 @@ async function showHome() {
     list.map((c) => `<div class="card hit" data-id="${esc(c.id)}"><h3>${esc(c.title || T("untitled"))}</h3><div class="row muted">${badge(c.source)} ${c.is_demo ? `<span class="badge demo">demo</span>` : ""}<span>${esc(fmtDate(c.updated_at))}</span><span>· ${c.message_count} ${esc(T("messages"))}</span>${c.missing ? `<span>· ${esc(T("missing"))}</span>` : ""}</div></div>`).join("");
   v.querySelectorAll(".hit").forEach((el) => el.onclick = () => go({ c: el.dataset.id }));
   v.appendChild(await connectCard());
+  v.appendChild(await privacyCard());
 }
 
 async function loadDemo() {
@@ -242,7 +266,7 @@ async function showSearch(params) {
     const hits = sel();
     const messageIds = {}; hits.forEach((h) => { if (h.message_id) messageIds[h.conversation_id] = [h.message_id]; });
     const res = await api("/api/context", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: hits.map((h) => h.conversation_id), messageIds, topic: params.q, lang }) });
-    copyText(res.text);
+    copyText(res.text, maskedTotal(res) ? T("maskedN", maskedTotal(res)) : "");
   };
   v.querySelectorAll(".hit").forEach((el) => el.onclick = () => { const h = lastHits[+el.dataset.i]; go({ c: h.conversation_id, m: h.message_id || "" }); });
 }
@@ -315,7 +339,7 @@ function renderConversation(focusMsg) {
   $("#back").onclick = () => history.back();
   $("#ctx").onclick = async () => {
     const res = await api("/api/context", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [conv.id], lang }) });
-    copyText(res.text);
+    copyText(res.text, maskedTotal(res) ? T("maskedN", maskedTotal(res)) : "");
   };
   $("#md").onclick = async () => {
     const r = await fetch(`/api/export.md?id=${encodeURIComponent(conv.id)}&lang=${lang}&branches=all`, { headers: { "X-Pisec-Token": TOKEN } });

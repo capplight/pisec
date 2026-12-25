@@ -13,6 +13,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { Archive } from "../core/src/archive.ts";
 import { importDemo } from "../core/src/demo.ts";
 import { importZip } from "../core/src/import.ts";
+import { redact, resolvePiiMode } from "../core/src/pii.ts";
 import { contextPack, renderMarkdown } from "../core/src/render.ts";
 import { search } from "../core/src/search.ts";
 import { PISEC_VERSION } from "../core/src/version.ts";
@@ -174,13 +175,24 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
   if (POST && p === "/api/demo/remove") return json({ removed: a.deleteDemo() });
 
   if (POST && p === "/api/context") {
-    const body = (await req.json()) as { ids?: string[]; messageIds?: Record<string, string[]>; topic?: string; lang?: string };
+    const body = (await req.json()) as { ids?: string[]; messageIds?: Record<string, string[]>; topic?: string; lang?: string; pii?: string };
     const items = (body.ids ?? []).slice(0, 50)
       .map((id) => a.getConversation(id))
       .filter((c): c is NonNullable<typeof c> => c !== null)
       .map((c) => ({ conversation: c, messageIds: body.messageIds?.[c.id] }));
-    const text = contextPack(items, { lang: body.lang === "ru" ? "ru" : "en", topic: body.topic || undefined });
-    return json({ text, conversations: items.length });
+    const mode = resolvePiiMode(body.pii, a.getSetting("pii_context"));
+    const raw = contextPack(items, { lang: body.lang === "ru" ? "ru" : "en", topic: body.topic || undefined });
+    const masked = mode === "mask" ? redact(raw) : null;
+    return json({ text: masked ? masked.text : raw, conversations: items.length, pii: mode, masked: masked?.counts ?? null });
+  }
+
+  if (GET && p === "/api/settings") {
+    return json({ pii_context: resolvePiiMode(null, a.getSetting("pii_context")), pii_mcp: resolvePiiMode(null, a.getSetting("pii_mcp")) });
+  }
+  if (POST && p === "/api/settings") {
+    const body = (await req.json()) as Record<string, string>;
+    for (const k of ["pii_context", "pii_mcp"]) if (body[k] === "mask" || body[k] === "off") a.setSetting(k, body[k]);
+    return json({ pii_context: resolvePiiMode(null, a.getSetting("pii_context")), pii_mcp: resolvePiiMode(null, a.getSetting("pii_mcp")) });
   }
 
   if (GET && p === "/api/mcp-config") {

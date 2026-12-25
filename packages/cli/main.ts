@@ -38,6 +38,7 @@ Usage:
   pisec serve [--port N] [--no-open]  Local web interface on 127.0.0.1
   pisec mcp [--pii mask|off]       MCP server over stdio (for Claude Desktop / Claude Code)
   pisec connect claude-desktop|claude-code [--print]   Connect the MCP server to a client
+  pisec settings [pii_context|pii_mcp mask|off]       Show or change the personal-data filter
   pisec version
 
 Common options:
@@ -174,6 +175,18 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
       const { runMcpStdio } = await import("../mcp/server.ts");
       const pii = str(args.flags.pii);
       await runMcpStdio({ dataDir, pii: pii === "off" || pii === "mask" ? pii : undefined });
+      return 0;
+    }
+    case "settings": {
+      const a = open();
+      try {
+        const [key, value] = rest;
+        if (key) {
+          if (!["pii_context", "pii_mcp"].includes(key) || !["mask", "off"].includes(value ?? "")) { io.err("usage: pisec settings pii_context|pii_mcp mask|off"); return 2; }
+          a.setSetting(key, value);
+        }
+        for (const k of ["pii_context", "pii_mcp"]) io.out(`${k} = ${a.getSetting(k) === "off" ? "off" : "mask"}`);
+      } finally { a.close(); }
       return 0;
     }
     case "connect": {

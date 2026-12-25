@@ -30,9 +30,19 @@ export class Rng {
   }
   /** Independent child stream, so adding items later does not shift earlier ones. */
   fork(salt: number): Rng {
-    return new Rng(Math.imul(this.s ^ 0x85ebca6b, 0xc2b2ae35) ^ Math.imul(salt + 1, 0x27d4eb2f));
+    return new Rng(fmix32(fmix32(this.s) ^ fmix32(salt + 0x9e3779b9)));
   }
 }
 
 /** Fixed timestamp for zip entries so fixture bytes are reproducible. */
 export const ZIP_MTIME = new Date(2026, 0, 1, 0, 0, 0);
+
+/** MurmurHash3 finalizer: spreads nearby seeds into unrelated streams. */
+function fmix32(h: number): number {
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
