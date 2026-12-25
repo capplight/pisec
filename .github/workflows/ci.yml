@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test + build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Guard against real personal data
+        run: bun scripts/guard-real-data.ts
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Tests
+        run: bun test
+      - name: Build single-file binary
+        run: bun run build
+      - name: Smoke test of the binary
+        run: |
+          BIN=./dist/pisec
+          [ -f ./dist/pisec.exe ] && BIN=./dist/pisec.exe
+          DATA="$RUNNER_TEMP/pisec-smoke"
+          $BIN version
+          $BIN demo --data "$DATA"
+          $BIN search "Кисловодск" --data "$DATA" | tee search.txt
+          grep -q "ChatGPT" search.txt
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_conversations","arguments":{"query":"Кисловодск"}}}' \
+            | $BIN mcp --data "$DATA" | tee mcp.txt
+          grep -q "2026-05-01" mcp.txt
+      - name: Benchmark (small, informational)
+        run: bun scripts/bench.ts --conversations 1000 --messages 40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pisec-${{ matrix.os }}
+          path: dist/pisec*
+          retention-days: 7
