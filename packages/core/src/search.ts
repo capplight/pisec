@@ -60,7 +60,13 @@ export interface ParsedQuery {
   prefixes: string[];
   /** Long stems are matched as prefixes of indexed stems (Snowball leaves e.g. "экзам" vs "экзамен"). */
   stemPrefixes: string[];
+  /** Positive terms as separate MATCH expressions (for conversation-level AND). */
+  terms: string[];
+  hasNegative: boolean;
 }
+
+/** Max rows per term scanned for the conversation-level AND fallback. */
+const CONV_AND_CAP = 50_000;
 
 /** Stems at least this long are searched as stem prefixes. */
 export const STEM_PREFIX_MIN = 5;
@@ -109,10 +115,10 @@ export function parseQuery(q: string): ParsedQuery {
     const expr = parts.length > 1 ? (prefix ? `(${parts.join(" ")})` : `"${toks.map((t) => stemToken(t.text)).join(" ")}"`) : parts[0];
     (negative ? neg : pos).push(expr);
   }
-  if (!pos.length) return { fts: null, stems, prefixes, stemPrefixes };
+  if (!pos.length) return { fts: null, stems, prefixes, stemPrefixes, terms: [], hasNegative: neg.length > 0 };
   let fts = pos.join(" AND ");
   for (const n of neg) fts = `(${fts}) NOT ${n}`;
-  return { fts, stems, prefixes, stemPrefixes };
+  return { fts, stems, prefixes, stemPrefixes, terms: pos, hasNegative: neg.length > 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +222,43 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
       const g = byConv.get(t.conv_id);
       if (g) { g.title = true; g.titleScore = t.score; }
       else byConv.set(t.conv_id, { best: null, n: 0, title: true, titleScore: t.score });
+    }
+  }
+
+  // Conversation-level AND: the words may be spread over several messages and the title.
+  if (byConv.size < offset + limit && pq.terms.length >= 2 && !pq.hasNegative) {
+    const msgWhere = where.length ? "AND " + where.join(" AND ") : "";
+    const filterArgs = args.slice(1);
+    const perTerm: Map<string, { rowid: number | null; score: number }>[] = [];
+    for (const term of pq.terms) {
+      const best = new Map<string, { rowid: number | null; score: number }>();
+      const mrows = db
+        .query(
+          `SELECT f.rowid AS rowid, bm25(messages_fts) AS score, m.conv_id FROM messages_fts f JOIN messages m ON m.rowid = f.rowid JOIN conversations c ON c.id = m.conv_id
+           WHERE messages_fts MATCH ? ${msgWhere} LIMIT ${CONV_AND_CAP}`,
+        )
+        .all(term, ...filterArgs) as { rowid: number; score: number; conv_id: string }[];
+      for (const r of mrows) {
+        const b = best.get(r.conv_id);
+        if (!b || r.score < b.score) best.set(r.conv_id, { rowid: r.rowid, score: r.score });
+      }
+      if (!opts.role) {
+        const trows = db.query(`SELECT conv_id FROM titles_fts WHERE titles_fts MATCH ? LIMIT ${CONV_AND_CAP}`).all(term) as { conv_id: string }[];
+        for (const t of trows) if (!best.has(t.conv_id)) best.set(t.conv_id, { rowid: null, score: -1 });
+      }
+      perTerm.push(best);
+      if (best.size === 0) break;
+    }
+    if (perTerm.length === pq.terms.length) {
+      perTerm.sort((x, y) => x.size - y.size);
+      const msgQ = db.query("SELECT conv_id, msg_id, role, created_at, text FROM messages WHERE rowid = ?");
+      for (const [convId, first] of perTerm[0]) {
+        if (byConv.has(convId) || !perTerm.every((m) => m.has(convId))) continue;
+        const score = perTerm.reduce((sum, m) => sum + m.get(convId)!.score, 0) / 2; // weaker than an in-message match
+        const rowid = perTerm.map((m) => m.get(convId)!).find((x) => x.rowid !== null)?.rowid ?? first.rowid;
+        const best = rowid !== null ? ({ score, ...(msgQ.get(rowid) as Omit<Row, "score">) } as Row) : null;
+        byConv.set(convId, { best, n: pq.terms.length, title: false, titleScore: 0 });
+      }
     }
   }
 

@@ -122,3 +122,16 @@ describe("search behaviour", () => {
     expect(both.size).toBeGreaterThanOrEqual(1);
   }));
 });
+
+describe("conversation-level AND", () => {
+  test("words in different messages (and the title) still find the conversation", () => withArchive((a) => {
+    seed(a, [
+      conv("chatgpt", "x", "Поездка на юг", ["Хочу в Кисловодск", "Есть санаторий у парка"]),
+      conv("chatgpt", "y", "Другое", ["Только Кисловодск тут"]),
+    ]);
+    const ids = search(a.db, { query: "Кисловодск санаторий" }).hits.map((h) => h.conversation_id);
+    expect(ids).toEqual([ocaId("chatgpt", "x")]);
+    expect(search(a.db, { query: "поездка санаторий" }).hits.map((h) => h.conversation_id)).toEqual([ocaId("chatgpt", "x")]);
+    expect(search(a.db, { query: "Кисловодск санаторий", source: "claude" }).hits).toEqual([]);
+  }));
+});
