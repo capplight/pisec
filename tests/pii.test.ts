@@ -11,9 +11,9 @@ import { tempDir } from "./helpers.ts";
 const MASKED: [string, string][] = [
   ["пишите на ivan.petrov@example.com", "[email]"],
   ["mail: a.b+tag@sub.example.org.", "[email]"],
-  ["тел. +7 701 555 01 23", "[phone]"],
-  ["звоните 8 (700) 555-01-23", "[phone]"],
-  ["+7(912)5550123", "[phone]"],
+  ["тел. +7 000 555 01 23", "[phone]"],
+  ["звоните 8 (000) 555-01-23", "[phone]"],
+  ["+7(000)5550123", "[phone]"],
   ["call +44 20 7946 0958 today", "[phone]"],
   ["+1 202-555-0143", "[phone]"],
   ["карта 4111 1111 1111 1111", "[card]"],
@@ -48,7 +48,7 @@ describe("PII filter", () => {
     expect(luhn("4111111111111112")).toBe(false);
   });
   test("counts", () => {
-    const r = redact("a@example.com b@example.com +7 701 555 01 23");
+    const r = redact("a@example.com b@example.com +7 000 555 01 23");
     expect(r.counts).toEqual({ email: 2, phone: 1, card: 0, "api-key": 0 });
   });
 });
