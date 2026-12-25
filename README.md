@@ -9,9 +9,10 @@ MCP (Claude Desktop, Claude Code) or a "copy context" button.
 
 [![ci](https://github.com/capplight/pisec/actions/workflows/ci.yml/badge.svg)](https://github.com/capplight/pisec/actions/workflows/ci.yml)
 
-**Status: v0.1.0, MVP (stage 1) is complete.** Import (ChatGPT, Claude), search, web UI, MCP,
-PII filter and CLI work end to end and are covered by 412 tests on Windows, macOS and Linux.
-Not yet tried on real vendor exports — formats follow public descriptions. See
+**Status: v0.1.0, stage 1 MVP.** Import (ChatGPT, Claude), search, web UI, MCP,
+PII filter and CLI work end to end and are covered by 435 tests on Windows, macOS and Linux.
+It has passed 3 rounds of independent QA ([docs/QA-1.md](docs/QA-1.md), [QA-2](docs/QA-2.md), [QA-3](docs/QA-3.md)).
+**Not yet tested on real vendor exports** — formats follow public descriptions. See
 [docs/ЧТО-НЕ-ГОТОВО.md](docs/ЧТО-НЕ-ГОТОВО.md) for what is missing and
 [docs/БЕНЧМАРК.md](docs/БЕНЧМАРК.md) for measured numbers.
 

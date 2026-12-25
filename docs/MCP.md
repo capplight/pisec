@@ -34,7 +34,7 @@ Restart Claude Desktop and ask: *"What did I discuss with ChatGPT about my vacat
 
 The web interface has the same button ("Connect to Claude Desktop").
 
-The MCP server does not create an archive. If you connect Claude before the first import, it answers "the archive is empty"; after you import (CLI or web interface) the running server picks the archive up on the next call, no restart needed. A change of the `pii_mcp` setting also applies from the next call.
+The MCP server does not create an archive. If you connect Claude before the first import, it answers "the archive is empty"; after you import (CLI or web interface) the running server picks the archive up on the next call, no restart needed. A change of the `pii_mcp` setting also applies from the next call. The server opens the archive read-only: it never writes, never upgrades the schema and takes no write locks, so it cannot get in the way of an import running at the same time. If `archive.db` is damaged, every tool answers with an error that names the file, and the file is not kept open, so it can be moved or deleted.
 
 ## Claude Code
 ```
