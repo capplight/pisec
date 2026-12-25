@@ -46,7 +46,7 @@ jobs:
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_conversations","arguments":{"query":"Кисловодск"}}}' \
             | $BIN mcp --data "$DATA" | tee mcp.txt
           grep -q "2026-05-01" mcp.txt
-      - name: OS-level network check (Linux: strace + network namespace)
+      - name: "OS-level network check (Linux, strace + network namespace)"
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y strace > /dev/null

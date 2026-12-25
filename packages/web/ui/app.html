@@ -231,7 +231,7 @@ async function showHome() {
     v.appendChild(await privacyCard());
     return;
   }
-  const list = await api("/api/conversations?limit=50");
+  const list = await api("/api/conversations?limit=20");
   v.innerHTML = `<div class="row"><h2>${esc(T("recent"))}</h2><span class="spacer"></span><span class="muted">${esc(T("stats", stats.conversations, stats.messages))}</span></div>` +
     list.map((c) => `<div class="card hit" data-id="${esc(c.id)}"><h3>${esc(c.title || T("untitled"))}</h3><div class="row muted">${badge(c.source)} ${c.is_demo ? `<span class="badge demo">demo</span>` : ""}<span>${esc(fmtDate(c.updated_at))}</span><span>· ${c.message_count} ${esc(T("messages"))}</span>${c.missing ? `<span>· ${esc(T("missing"))}</span>` : ""}</div></div>`).join("");
   v.querySelectorAll(".hit").forEach((el) => el.onclick = () => go({ c: el.dataset.id }));
