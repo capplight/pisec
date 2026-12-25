@@ -15,12 +15,22 @@ export interface ZipEntry {
 
 export class ZipError extends Error {}
 
+/**
+ * Largest entry we inflate (1 GiB): conversations.json of a big export is far smaller, and a
+ * zip bomb would otherwise exhaust memory. An entry also may not inflate beyond the size
+ * declared in the central directory.
+ */
+export const MAX_ENTRY_SIZE = 1024 * 1024 * 1024;
+
 export class ZipReader {
   readonly entries: ZipEntry[];
   private byName = new Map<string, ZipEntry>();
   private dv: DataView;
 
-  constructor(private buf: Uint8Array) {
+  private maxEntrySize: number;
+
+  constructor(private buf: Uint8Array, opts: { maxEntrySize?: number } = {}) {
+    this.maxEntrySize = opts.maxEntrySize ?? MAX_ENTRY_SIZE;
     this.dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     this.entries = this.readCentralDirectory();
     for (const e of this.entries) this.byName.set(e.name, e);
@@ -48,9 +58,22 @@ export class ZipReader {
     const start = off + 30 + nameLen + extraLen;
     const end = start + e.compressedSize;
     if (end > this.buf.length) throw new ZipError(`entry ${name} is truncated`);
+    if (e.size > this.maxEntrySize) throw new ZipError(`entry ${name} is too large (${e.size} bytes, the limit is ${this.maxEntrySize})`);
     const data = this.buf.subarray(start, end);
     if (e.method === 0) return data;
-    if (e.method === 8) return new Uint8Array(inflateRawSync(data));
+    if (e.method === 8) {
+      let out: Buffer;
+      try {
+        out = inflateRawSync(data, { maxOutputLength: Math.max(1, e.size) });
+      } catch (err) {
+        if ((err as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || err instanceof RangeError) {
+          throw new ZipError(`entry ${name} is larger than declared (${e.size} bytes): the zip is damaged or malicious`);
+        }
+        throw new ZipError(`entry ${name} cannot be decompressed: ${(err as Error).message}`);
+      }
+      if (out.length > e.size) throw new ZipError(`entry ${name} is larger than declared (${e.size} bytes)`);
+      return new Uint8Array(out.buffer, out.byteOffset, out.length);
+    }
     throw new ZipError(`unsupported compression method ${e.method} for ${name}`);
   }
 
