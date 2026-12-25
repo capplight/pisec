@@ -1,6 +1,7 @@
 // QA2-2: a second `pisec serve` on a port already used by another pisec process must fail with
 // "port … is already in use" instead of silently binding the same port a second time.
 import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "./helpers.ts";
 
@@ -37,7 +38,8 @@ describe("QA2-2: second pisec serve on the same port", () => {
     started.push(first);
     expect(await readUntil(first.stdout, "Pisec is running", 15000)).toContain(`127.0.0.1:${port}`);
 
-    const second = Bun.spawn([process.execPath, main, "serve", "--port", String(port), "--no-open", "--data", join(tempDir(), "b")], { stdout: "pipe", stderr: "pipe", env });
+    const secondData = join(tempDir(), "b");
+    const second = Bun.spawn([process.execPath, main, "serve", "--port", String(port), "--no-open", "--data", secondData], { stdout: "pipe", stderr: "pipe", env });
     started.push(second);
     const code = await Promise.race([second.exited, Bun.sleep(15000).then(() => "still running")]);
     if (code === "still running") second.kill();
@@ -46,5 +48,8 @@ describe("QA2-2: second pisec serve on the same port", () => {
     expect(out).not.toContain("Pisec is running");
     expect(code).toBe(1);
     expect(err).toContain(`port ${port} is already in use`);
+    // the failed second server leaves no new empty archive behind
+    expect(out).not.toContain("New archive");
+    expect(existsSync(secondData)).toBe(false);
   }, 40000);
 });

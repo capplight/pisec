@@ -61,6 +61,17 @@ function printSummary(io: Io, s: ImportSummary) {
   }
 }
 
+/**
+ * Removes an archive this command has just created but not used (QA2-5, QA2-2): the whole folder
+ * if the command created it, otherwise only the database files. Best effort: it is empty anyway.
+ */
+function removeNewArchive(dataDir: string, hadDir: boolean) {
+  try {
+    if (!hadDir) rmSync(dataDir, { recursive: true, force: true });
+    else for (const f of ["archive.db", "archive.db-wal", "archive.db-shm"]) rmSync(join(dataDir, f), { force: true });
+  } catch { /* ignore */ }
+}
+
 const BOOLEAN_FLAGS = ["json", "no-open", "remove", "help", "print", "version", "debug"];
 const VALUE_FLAGS = ["data", "source", "from", "to", "role", "limit", "format", "branches", "lang", "out", "port", "pii", "config"];
 
@@ -139,12 +150,7 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
         }
       } finally {
         a?.close();
-        if (a && !hadArchive && !imported) {
-          try {
-            if (!hadDir) rmSync(dataDir, { recursive: true, force: true });
-            else for (const f of ["archive.db", "archive.db-wal", "archive.db-shm"]) rmSync(join(dataDir, f), { force: true });
-          } catch { /* best effort: the archive is empty anyway */ }
-        }
+        if (a && !hadArchive && !imported) removeNewArchive(dataDir, hadDir);
       }
       return failed ? 1 : 0;
     }
@@ -225,14 +231,18 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
     case "serve": {
       const { startServer } = await import("../web/server.ts");
       const port = intFlag(args.flags.port, "port", 0, 0, 65535);
-      if (!exists()) io.out(`New archive: ${dataDir}`);
+      const hadDir = existsSync(dataDir);
+      const isNew = !exists();
       let srv: ReturnType<typeof startServer>;
       try {
         srv = startServer({ dataDir, port });
       } catch (e) {
+        // QA2-2: the server did not start, so an archive created just now is removed again
+        if (isNew) removeNewArchive(dataDir, hadDir);
         const code = (e as { code?: string }).code;
         throw new CliError(code === "EADDRINUSE" || /in use/i.test(describeError(e)) ? `cannot start the server: port ${port} is already in use (try --port 0)` : `cannot start the server: ${describeError(e)}`, { cause: e });
       }
+      if (isNew) io.out(`New archive: ${dataDir}`);
       io.out(`Pisec is running at ${srv.url}`);
       io.out("Press Ctrl+C to stop.");
       if (!args.flags["no-open"]) openBrowser(srv.url);
