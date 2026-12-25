@@ -20,25 +20,77 @@ export interface UpsertResult {
   newMessages: number;
 }
 
+/** How long a connection waits for another process's lock before SQLITE_BUSY (QA3-1). */
+const BUSY_TIMEOUT_MS = 5000;
+
+/** A read-only open of an archive whose schema another process has not finished creating yet. */
+export class ArchiveNotReady extends Error {}
+
+const isBusy = (e: unknown) => (e as { code?: string })?.code === "SQLITE_BUSY" || /database is locked/i.test(String((e as Error)?.message));
+
+/** Runs `fn`, retrying briefly while another process holds a lock the busy timeout does not cover. */
+function retryBusy<T>(fn: () => T, attempts = 20): T {
+  for (let i = 1; ; i++) {
+    try { return fn(); } catch (e) {
+      if (!isBusy(e) || i >= attempts) throw e;
+      Bun.sleepSync(50 * i);
+    }
+  }
+}
+
 export class Archive implements BlobSink {
   readonly db: Database;
   readonly indexer: Indexer;
+  /** Schema version of the file as opened (a read-only open never migrates). */
+  readonly schemaVersion: number;
 
-  /** `memory`: an empty archive that writes nothing to disk (e.g. MCP before the first import). */
+  /**
+   * `memory`: an empty archive that writes nothing to disk (e.g. MCP before the first import).
+   * `readonly`: never writes, never migrates and takes no write locks (MCP, QA3-1).
+   */
   constructor(readonly dir: string, opts: { readonly?: boolean; memory?: boolean } = {}) {
     if (!opts.readonly && !opts.memory) mkdirSync(dir, { recursive: true });
-    this.db = opts.memory ? new Database(":memory:") : new Database(join(dir, "archive.db"), opts.readonly ? { readonly: true } : { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -131072;");
-    if (!opts.readonly) this.migrate();
-    this.indexer = new Indexer(this.db);
+    const db = opts.memory ? new Database(":memory:") : new Database(join(dir, "archive.db"), opts.readonly ? { readonly: true } : { create: true });
+    this.db = db;
+    // QA3-1: wait for another process's lock instead of failing with "database is locked" at once.
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    if (!opts.readonly) retryBusy(() => db.exec("PRAGMA journal_mode = WAL"));
+    db.exec("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -131072;");
+    if (opts.readonly) {
+      this.schemaVersion = this.userVersion();
+      if (this.schemaVersion < 1) {
+        db.close();
+        throw new ArchiveNotReady("the archive is being created by another process");
+      }
+    } else {
+      retryBusy(() => this.migrate());
+      this.schemaVersion = this.userVersion();
+    }
+    this.indexer = new Indexer(db);
   }
 
   close() {
     this.db.close();
   }
 
+  private userVersion(): number {
+    return (this.db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+  }
+
+  /** One write transaction, so two processes opening a new archive at once create the schema only once. */
   private migrate() {
-    const v = (this.db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+    if (this.userVersion() >= SCHEMA_VERSION) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.migrateLocked(this.userVersion());
+      this.db.exec("COMMIT");
+    } catch (e) {
+      try { this.db.exec("ROLLBACK"); } catch { /* not in a transaction */ }
+      throw e;
+    }
+  }
+
+  private migrateLocked(v: number) {
     if (v >= SCHEMA_VERSION) return;
     if (v >= 1) {
       this.db.exec(`UPDATE conversations SET missing = 0; PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -176,6 +228,8 @@ export class Archive implements BlobSink {
     const row = this.db.query("SELECT * FROM conversations WHERE id = ?").get(id) as ConvRow | null;
     if (!row) return null;
     const msgs = this.db.query("SELECT msg_id, parent, role, model, created_at, text, content, meta FROM messages WHERE conv_id = ? ORDER BY ord, rowid").all(id) as MsgRow[];
+    // a read-only open does not migrate: marks left by schema 1 are ignored instead of cleared
+    if (this.schemaVersion < 2) row.missing = 0;
     return rowToConversation(row, msgs);
   }
 

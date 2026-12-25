@@ -124,10 +124,13 @@ export class McpServer {
     // A missing archive is not created: Claude gets "the archive is empty" until the first import.
     // QA2-4: every call checks again, so an archive created later (pisec import, the web
     // interface) is picked up without restarting Claude.
-    this._missing = !existsSync(join(o.dataDir, "archive.db"));
-    this._archive = new Archive(o.dataDir, { memory: this._missing });
-    this.piiMode = resolvePiiMode(o.pii, this._archive.getSetting("pii_mcp"));
+    // QA3-1: the real archive is opened read-only. MCP never migrates, never writes and takes no
+    // write locks, so it cannot get in the way of an import that is creating the archive right now.
+    this._missing = true;
+    this._archive = new Archive(o.dataDir, { memory: true });
+    this.piiMode = resolvePiiMode(o.pii, null);
     this.transform = makePiiTransform(this.piiMode);
+    this.refresh();
   }
 
   get archive(): Archive { return this._archive; }
@@ -137,7 +140,7 @@ export class McpServer {
   private refresh() {
     if (this._missing && existsSync(join(this.o.dataDir, "archive.db"))) {
       try {
-        const real = new Archive(this.o.dataDir);
+        const real = new Archive(this.o.dataDir, { readonly: true });
         this._archive.close();
         this._archive = real;
         this._missing = false;
