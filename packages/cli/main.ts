@@ -3,8 +3,8 @@
  * pisec — command line entry point (also the entry of the single-file binary).
  *   pisec import <zip>...    pisec search <query>    pisec serve    pisec mcp    pisec export <id>
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { Archive } from "../core/src/archive.ts";
 import { importDemo } from "../core/src/demo.ts";
 import { importZip, type ImportSummary } from "../core/src/import.ts";
@@ -13,7 +13,7 @@ import { fmtDate, renderMarkdown, sourceName } from "../core/src/render.ts";
 import { resolveConversationId } from "../core/src/resolve.ts";
 import { markSnippet, search } from "../core/src/search.ts";
 import { PISEC_VERSION } from "../core/src/version.ts";
-import { parseArgs, str } from "./args.ts";
+import { choiceFlag, dateFlag, intFlag, parseArgs, str, UsageError } from "./args.ts";
 
 export interface Io {
   out: (s: string) => void;
@@ -39,10 +39,11 @@ Usage:
   pisec mcp [--pii mask|off]       MCP server over stdio (for Claude Desktop / Claude Code)
   pisec connect claude-desktop|claude-code [--print]   Connect the MCP server to a client
   pisec settings [pii_context|pii_mcp mask|off]       Show or change the personal-data filter
-  pisec version
+  pisec version | --version | -v
 
 Common options:
   --data <dir>   Archive folder (default: OS data folder; or set PISEC_HOME)
+  --debug        Print the full error details (or set PISEC_DEBUG=1)
 
 Search syntax: words are ANDed, "exact phrase", -exclude, prefix*.
 Pisec makes no network requests: your chats stay on this computer.`;
@@ -61,24 +62,65 @@ function printSummary(io: Io, s: ImportSummary) {
   }
 }
 
+const BOOLEAN_FLAGS = ["json", "no-open", "remove", "help", "print", "version", "debug"];
+const VALUE_FLAGS = ["data", "source", "from", "to", "role", "limit", "format", "branches", "lang", "out", "port", "pii", "config"];
+
+/** An expected failure (missing archive, unwritable file...): one line, exit code 1. */
+class CliError extends Error {}
+
+const FS_ERRORS: Record<string, string> = {
+  ENOENT: "no such file or folder", EACCES: "permission denied", EPERM: "permission denied", EISDIR: "it is a folder",
+  ENOTDIR: "a part of the path is not a folder", EEXIST: "already exists", ENOSPC: "no space left on the disk",
+  EINVAL: "invalid file name", EBUSY: "the file is in use", EROFS: "read-only file system",
+};
+
+/** A single human-readable line for any error. */
+export function describeError(e: unknown): string {
+  const err = e as { message?: string; code?: string; path?: string; syscall?: string };
+  const code = typeof err?.code === "string" ? err.code : "";
+  if (code && FS_ERRORS[code] && err.path) return `${err.syscall ? `cannot ${err.syscall}` : "file error"} ${err.path}: ${FS_ERRORS[code]}`;
+  const msg = String(err?.message ?? e ?? "unknown error").split("\n")[0].trim();
+  return msg || "unknown error";
+}
+
 export async function runCli(argv: string[], io: Io = defaultIo): Promise<number> {
-  const args = parseArgs(argv, ["json", "no-open", "remove", "help", "print"]);
-  const [cmd, ...rest] = args._;
-  const dataDir = str(args.flags.data) ?? defaultDataDir();
-  if (!cmd || cmd === "help" || args.flags.help) {
-    io.out(HELP);
-    return 0;
+  const before = argv.indexOf("--");
+  const debug = (before < 0 ? argv : argv.slice(0, before)).includes("--debug") || /^(1|true|yes)$/i.test(process.env.PISEC_DEBUG ?? "");
+  try {
+    return await runCommand(argv, io);
+  } catch (e) {
+    if (e instanceof UsageError) { io.err(`✗ ${e.message}`); return 2; }
+    io.err(`✗ ${describeError(e)}`);
+    if (debug) io.err(String((e as Error)?.stack ?? e));
+    return 1;
   }
-  if (cmd === "version") {
+}
+
+async function runCommand(argv: string[], io: Io): Promise<number> {
+  const args = parseArgs(argv, { booleans: BOOLEAN_FLAGS, values: VALUE_FLAGS, aliases: { h: "help", v: "version" } });
+  const [cmd, ...rest] = args._;
+  if (cmd === "version" || (args.flags.version && !cmd)) {
     io.out(PISEC_VERSION);
     return 0;
   }
-  const open = () => new Archive(dataDir);
+  if (!cmd || cmd === "help" || args.flags.help || args.flags.version) {
+    io.out(HELP);
+    return 0;
+  }
+  const dataDir = str(args.flags.data) ?? defaultDataDir();
+  const exists = () => existsSync(join(dataDir, "archive.db"));
+  /** For commands that create the archive on first use (import, demo, serve). */
+  const create = () => new Archive(dataDir);
+  /** For commands that only make sense with an existing archive: never create one by accident. */
+  const open = () => {
+    if (!exists()) throw new CliError(`archive not found: ${dataDir} (import an export first with "pisec import <zip>", or pass --data <dir>)`);
+    return new Archive(dataDir);
+  };
 
   switch (cmd) {
     case "import": {
       if (!rest.length) { io.err("usage: pisec import <export.zip>..."); return 2; }
-      const a = open();
+      const a = create();
       let failed = 0;
       try {
         for (const file of rest) {
@@ -96,13 +138,13 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
     case "search": {
       const q = rest.join(" ");
       if (!q.trim()) { io.err("usage: pisec search <query>"); return 2; }
+      const opts = {
+        query: q, source: str(args.flags.source), from: dateFlag(args.flags.from, "from"), to: dateFlag(args.flags.to, "to"),
+        role: choiceFlag(args.flags.role, "role", ["user", "assistant"] as const) ?? null, limit: intFlag(args.flags.limit, "limit", 20, 1, 200),
+      };
       const a = open();
       try {
-        const role = str(args.flags.role);
-        const r = search(a.db, {
-          query: q, source: str(args.flags.source), from: str(args.flags.from), to: str(args.flags.to),
-          role: role === "user" || role === "assistant" ? role : null, limit: Number(str(args.flags.limit) ?? 20),
-        });
+        const r = search(a.db, opts);
         if (args.flags.json) { io.out(JSON.stringify(r, null, 2)); return 0; }
         if (!r.hits.length) { io.out("Nothing found."); return 0; }
         for (const h of r.hits) {
@@ -115,9 +157,10 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
       return 0;
     }
     case "list": {
+      const limit = intFlag(args.flags.limit, "limit", 30, 1, 100000);
       const a = open();
       try {
-        for (const c of a.listConversations({ source: str(args.flags.source), limit: Number(str(args.flags.limit) ?? 30) })) {
+        for (const c of a.listConversations({ source: str(args.flags.source), limit })) {
           io.out(`${sourceName(c.source)} · ${fmtDate(c.updated_at, false)} · ${c.title} (${c.message_count})  ${c.id}`);
         }
       } finally { a.close(); }
@@ -126,18 +169,22 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
     case "export": {
       const ref = rest[0];
       if (!ref) { io.err("usage: pisec export <id> [--format md|json]"); return 2; }
+      const format = choiceFlag(args.flags.format, "format", ["md", "json"] as const, "md");
+      const lang = choiceFlag(args.flags.lang, "lang", ["en", "ru"] as const, "en");
+      const branches = choiceFlag(args.flags.branches, "branches", ["active", "all"] as const, "active");
       const a = open();
       try {
         const id = resolveConversationId(a, ref);
         const c = id ? a.getConversation(id) : null;
         if (!c) { io.err(`conversation not found (or ambiguous): ${ref}`); return 1; }
-        const format = str(args.flags.format) ?? "md";
-        const lang = str(args.flags.lang) === "ru" ? "ru" : "en";
         const text = format === "json"
           ? JSON.stringify(c) + "\n"
-          : renderMarkdown(c, { branches: str(args.flags.branches) === "all" ? "all" : "active", lang, attachmentAvailable: (r) => !!(r && a.blobPath(r)) });
+          : renderMarkdown(c, { branches, lang, attachmentAvailable: (r) => !!(r && a.blobPath(r)) });
         const outFile = str(args.flags.out);
-        if (outFile) { writeFileSync(outFile, text); io.out(`saved ${outFile}`); }
+        if (outFile) {
+          try { writeFileSync(outFile, text); } catch (e) { throw new CliError(`cannot write file ${outFile}: ${FS_ERRORS[(e as { code?: string }).code ?? ""] ?? describeError(e)}`, { cause: e }); }
+          io.out(`saved ${outFile}`);
+        }
         else io.out(text.trimEnd());
       } finally { a.close(); }
       return 0;
@@ -154,7 +201,7 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
       return 0;
     }
     case "demo": {
-      const a = open();
+      const a = create();
       try {
         if (args.flags.remove) { io.out(`removed ${a.deleteDemo()} demo conversations`); return 0; }
         for (const s of importDemo(a)) printSummary(io, s);
@@ -163,8 +210,15 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
     }
     case "serve": {
       const { startServer } = await import("../web/server.ts");
-      const port = Number(str(args.flags.port) ?? 0);
-      const srv = startServer({ dataDir, port });
+      const port = intFlag(args.flags.port, "port", 0, 0, 65535);
+      if (!exists()) io.out(`New archive: ${dataDir}`);
+      let srv: ReturnType<typeof startServer>;
+      try {
+        srv = startServer({ dataDir, port });
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        throw new CliError(code === "EADDRINUSE" || /in use/i.test(describeError(e)) ? `cannot start the server: port ${port} is already in use (try --port 0)` : `cannot start the server: ${describeError(e)}`, { cause: e });
+      }
       io.out(`Pisec is running at ${srv.url}`);
       io.out("Press Ctrl+C to stop.");
       if (!args.flags["no-open"]) openBrowser(srv.url);
@@ -173,8 +227,8 @@ export async function runCli(argv: string[], io: Io = defaultIo): Promise<number
     }
     case "mcp": {
       const { runMcpStdio } = await import("../mcp/server.ts");
-      const pii = str(args.flags.pii);
-      await runMcpStdio({ dataDir, pii: pii === "off" || pii === "mask" ? pii : undefined });
+      const pii = choiceFlag(args.flags.pii, "pii", ["mask", "off"] as const);
+      await runMcpStdio({ dataDir, pii });
       return 0;
     }
     case "settings": {
@@ -209,5 +263,5 @@ function openBrowser(url: string) {
 }
 
 if (import.meta.main) {
-  runCli(process.argv.slice(2)).then((code) => { if (code) process.exit(code); }, (e) => { console.error(e); process.exit(1); });
+  runCli(process.argv.slice(2)).then((code) => { if (code) process.exit(code); }, (e) => { process.stderr.write(`✗ ${describeError(e)}\n`); process.exit(1); });
 }

@@ -23,9 +23,10 @@ export class Archive implements BlobSink {
   readonly db: Database;
   readonly indexer: Indexer;
 
-  constructor(readonly dir: string, opts: { readonly?: boolean } = {}) {
-    if (!opts.readonly) mkdirSync(dir, { recursive: true });
-    this.db = new Database(join(dir, "archive.db"), opts.readonly ? { readonly: true } : { create: true });
+  /** `memory`: an empty archive that writes nothing to disk (e.g. MCP before the first import). */
+  constructor(readonly dir: string, opts: { readonly?: boolean; memory?: boolean } = {}) {
+    if (!opts.readonly && !opts.memory) mkdirSync(dir, { recursive: true });
+    this.db = opts.memory ? new Database(":memory:") : new Database(join(dir, "archive.db"), opts.readonly ? { readonly: true } : { create: true });
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -131072;");
     if (!opts.readonly) this.migrate();
     this.indexer = new Indexer(this.db);

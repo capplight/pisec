@@ -3,6 +3,8 @@
  * Implemented without the SDK to keep the binary small and dependency-free.
  * Spec: https://modelcontextprotocol.io/specification
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { Archive } from "../core/src/archive.ts";
 import { activeBranch, type OcaConversation, type OcaMessage } from "../core/src/oca.ts";
 import { makePiiTransform, resolvePiiMode, type PiiMode } from "../core/src/pii.ts";
@@ -95,10 +97,13 @@ function daysAgo(iso: string | null): string {
 export class McpServer {
   readonly archive: Archive;
   readonly piiMode: PiiMode;
+  readonly archiveMissing: boolean;
   private transform: (s: string) => string;
 
   constructor(o: McpOptions) {
-    this.archive = new Archive(o.dataDir);
+    // A missing archive is not created: Claude gets "the archive is empty" until the first import.
+    this.archiveMissing = !existsSync(join(o.dataDir, "archive.db"));
+    this.archive = new Archive(o.dataDir, { memory: this.archiveMissing });
     this.piiMode = resolvePiiMode(o.pii, this.archive.getSetting("pii_mcp"));
     this.transform = makePiiTransform(this.piiMode);
   }
@@ -228,7 +233,7 @@ function pathThrough(c: OcaConversation, msgId: string): OcaMessage[] | null {
 /** stdio loop: one JSON-RPC message per line on stdin, responses on stdout, logs on stderr. */
 export async function runMcpStdio(o: McpOptions): Promise<void> {
   const server = new McpServer(o);
-  process.stderr.write(`pisec mcp ${PISEC_VERSION}: archive ${o.dataDir}, PII filter: ${server.piiMode}\n`);
+  process.stderr.write(`pisec mcp ${PISEC_VERSION}: archive ${o.dataDir}${server.archiveMissing ? " (not found: empty until the first import)" : ""}, PII filter: ${server.piiMode}\n`);
   const dec = new TextDecoder();
   let buf = "";
   const send = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
