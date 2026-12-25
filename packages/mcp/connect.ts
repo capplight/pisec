@@ -32,11 +32,18 @@ export function claudeDesktopConfigPath(): string {
   return join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "Claude", "claude_desktop_config.json");
 }
 
-const quote = (s: string) => (/[\s"]/.test(s) ? JSON.stringify(s) : s);
+/**
+ * Quotes one argument for pasting into a terminal. Windows (cmd, PowerShell): double quotes,
+ * backslashes stay single. POSIX shells: single quotes.
+ */
+export function shellQuote(s: string, platform: string = process.platform): string {
+  if (platform === "win32") return /[\s"&|<>^()]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s;
+  return /[^\w@%+=:,./-]/.test(s) ? `'${s.replace(/'/g, `'\\''`)}'` : s;
+}
 
 export function claudeCodeCommand(dataDir: string): string {
   const l = mcpLaunch(dataDir);
-  return `claude mcp add pisec --scope user -- ${[l.command, ...l.args].map(quote).join(" ")}`;
+  return `claude mcp add pisec --scope user -- ${[l.command, ...l.args].map((a) => shellQuote(a)).join(" ")}`;
 }
 
 /** Adds/updates `mcpServers.pisec` in the Claude Desktop config. Returns the backup path, if any. */
@@ -44,7 +51,8 @@ export function writeClaudeDesktopConfig(file: string, dataDir: string): { file:
   let cfg: Record<string, any> = {};
   let backup: string | null = null;
   if (existsSync(file)) {
-    const raw = readFileSync(file, "utf8");
+    // Some Windows editors save JSON with a UTF-8 BOM: JSON.parse does not accept it.
+    const raw = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
     try {
       cfg = raw.trim() ? JSON.parse(raw) : {};
     } catch {
