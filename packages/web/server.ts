@@ -13,8 +13,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { Archive } from "../core/src/archive.ts";
 import { importDemo } from "../core/src/demo.ts";
 import { importZip } from "../core/src/import.ts";
-import { redact, resolvePiiMode } from "../core/src/pii.ts";
-import { contextPack, renderMarkdown } from "../core/src/render.ts";
+import { resolvePiiMode } from "../core/src/pii.ts";
+import { maskedContextPack, renderMarkdown } from "../core/src/render.ts";
 import { search } from "../core/src/search.ts";
 import { PISEC_VERSION } from "../core/src/version.ts";
 import { claudeCodeCommand, claudeDesktopConfigPath, mcpLaunch, writeClaudeDesktopConfig } from "../mcp/connect.ts";
@@ -181,9 +181,8 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
       .filter((c): c is NonNullable<typeof c> => c !== null)
       .map((c) => ({ conversation: c, messageIds: body.messageIds?.[c.id] }));
     const mode = resolvePiiMode(body.pii, a.getSetting("pii_context"));
-    const raw = contextPack(items, { lang: body.lang === "ru" ? "ru" : "en", topic: body.topic || undefined });
-    const masked = mode === "mask" ? redact(raw) : null;
-    return json({ text: masked ? masked.text : raw, conversations: items.length, pii: mode, masked: masked?.counts ?? null });
+    const r = maskedContextPack(items, { lang: body.lang === "ru" ? "ru" : "en", topic: body.topic || undefined, pii: mode });
+    return json({ text: r.text, conversations: items.length, pii: mode, masked: r.masked });
   }
 
   if (GET && p === "/api/settings") {

@@ -133,6 +133,11 @@ export interface SearchOptions {
   role?: "user" | "assistant" | null;
   limit?: number;
   offset?: number;
+  /**
+   * Applied to the title and to the message text *before* the snippet is cut and highlighted
+   * (e.g. the PII filter): highlight marks must never split a value the filter has to recognise.
+   */
+  transform?: (s: string) => string;
 }
 
 export interface Snippet {
@@ -273,9 +278,10 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
   const hits: SearchHit[] = page.map(({ id, g, rank }) => {
     const c = convQ.get(id) as { title: string; source: string; url: string | null; created_at: string | null; updated_at: string | null };
     const msg: Msg | null = g.best ?? ((firstQ.get(id) as Msg | null) ?? null);
+    const x = opts.transform ?? ((s: string) => s);
     return {
       conversation_id: id,
-      title: c.title,
+      title: x(c.title),
       source: c.source,
       url: c.url,
       conversation_created_at: c.created_at,
@@ -283,7 +289,7 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
       message_id: msg?.msg_id ?? null,
       role: msg?.role ?? null,
       message_created_at: msg?.created_at ?? null,
-      snippet: makeSnippet(msg?.text ?? "", pq),
+      snippet: makeSnippet(x(msg?.text ?? ""), pq),
       matches: g.n,
       title_match: g.title,
       score: Math.round(rank * 1000) / 1000,
@@ -291,6 +297,8 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
   });
   return { hits, total: ranked.length, took_ms: Math.round((performance.now() - t0) * 10) / 10 };
 }
+
+const MASK_LABEL = /\[(?:email|phone|card|api-key|secret)\]/g;
 
 /** Builds a ~200 char window around the first matching word, with highlight offsets. */
 export function makeSnippet(text: string, pq: Pick<ParsedQuery, "stems" | "prefixes" | "stemPrefixes">, width = 200): Snippet {
@@ -302,7 +310,10 @@ export function makeSnippet(text: string, pq: Pick<ParsedQuery, "stems" | "prefi
     const low = t.toLowerCase().replace(/ё/g, "е");
     return pq.prefixes.some((p) => low.startsWith(p));
   };
-  const hitToks = toks.filter((t) => isHit(t.text));
+  // Words inside PII mask labels ([email], [api-key], ...) are never highlighted.
+  const labels = [...text.matchAll(MASK_LABEL)].map((m) => [m.index!, m.index! + m[0].length]);
+  const inLabel = (t: { start: number; end: number }) => labels.some(([a, b]) => t.start >= a && t.end <= b);
+  const hitToks = toks.filter((t) => isHit(t.text) && !inLabel(t));
   let start = 0;
   if (hitToks.length) start = Math.max(0, hitToks[0].start - Math.floor(width / 3));
   if (start > 0) {

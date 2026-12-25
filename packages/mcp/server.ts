@@ -155,7 +155,7 @@ export class McpServer {
       case "search_conversations": {
         if (typeof a.query !== "string" || !a.query.trim()) throw new Error("query is required");
         const limit = Math.min(Math.max(Number(a.limit ?? 10) || 10, 1), 50);
-        const r = search(this.archive.db, { query: a.query, source: a.source || null, from: a.from || null, to: a.to || null, limit });
+        const r = search(this.archive.db, { query: a.query, source: a.source || null, from: a.from || null, to: a.to || null, limit, transform: this.transform });
         if (!r.hits.length) return `No conversations found for "${a.query}".`;
         const lines = r.hits.map((h, i) =>
           `${i + 1}. [${sourceName(h.source)}, ${fmtDate(h.message_created_at ?? h.conversation_created_at, false)}] ${h.title}\n` +

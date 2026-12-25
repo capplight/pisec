@@ -1,5 +1,6 @@
 /** Markdown rendering of conversations: export and "copy context" packs. */
 import { activeBranch, type OcaConversation, type OcaMessage, type OcaPart } from "./oca.ts";
+import { redact, type PiiKind, type PiiMode } from "./pii.ts";
 import { PISEC_VERSION } from "./version.ts";
 
 export const SOURCE_NAMES: Record<string, string> = {
@@ -108,9 +109,10 @@ export function contextPack(items: ContextItem[], o: RenderOptions & { topic?: s
   const lang = o.lang ?? "en";
   const x = o.transform ?? ((s: string) => s);
   const max = o.maxChars ?? 24000;
+  const topic = o.topic ? x(o.topic) : "";
   const intro = lang === "ru"
-    ? `Ниже — выдержки из моих прошлых разговоров с ИИ${o.topic ? ` на тему «${o.topic}»` : ""}. Используй их как контекст и ссылайся на источник и дату.`
-    : `Below are excerpts from my past conversations with AI assistants${o.topic ? ` about "${o.topic}"` : ""}. Use them as context and cite the source and date.`;
+    ? `Ниже — выдержки из моих прошлых разговоров с ИИ${topic ? ` на тему «${topic}»` : ""}. Используй их как контекст и ссылайся на источник и дату.`
+    : `Below are excerpts from my past conversations with AI assistants${topic ? ` about "${topic}"` : ""}. Use them as context and cite the source and date.`;
   const out: string[] = [intro, ""];
   let size = intro.length;
   let truncated = false;
@@ -140,4 +142,21 @@ export function contextPack(items: ContextItem[], o: RenderOptions & { topic?: s
   }
   if (truncated) out.push("", lang === "ru" ? "*(обрезано по лимиту размера)*" : "*(truncated to the size limit)*");
   return out.join("\n").trimEnd() + "\n";
+}
+
+/**
+ * "Copy context" with the PII filter. Every fragment is masked *before* the pack is cut to
+ * the size limit, so truncation cannot leave half of a value that the filter no longer recognises.
+ */
+export function maskedContextPack(items: ContextItem[], o: RenderOptions & { topic?: string; maxChars?: number; pii: PiiMode }): { text: string; masked: Record<PiiKind, number> | null } {
+  if (o.pii === "off") return { text: contextPack(items, o), masked: null };
+  const counts: Record<PiiKind, number> = { email: 0, phone: 0, card: 0, "api-key": 0 };
+  const transform = (s: string) => {
+    const r = redact(s);
+    for (const k of Object.keys(counts) as PiiKind[]) counts[k] += r.counts[k];
+    return r.text;
+  };
+  // A final pass catches anything assembled from several fragments (it finds nothing new normally).
+  const text = redact(contextPack(items, { ...o, transform })).text;
+  return { text, masked: counts };
 }
