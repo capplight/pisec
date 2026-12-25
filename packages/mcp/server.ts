@@ -5,7 +5,7 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Archive } from "../core/src/archive.ts";
+import { Archive, isDamaged } from "../core/src/archive.ts";
 import { isCalendarDate } from "../core/src/dates.ts";
 import { activeBranch, type OcaConversation, type OcaMessage } from "../core/src/oca.ts";
 import { cutMasked, makePiiTransform, resolvePiiMode, type PiiMode } from "../core/src/pii.ts";
@@ -117,6 +117,8 @@ function daysAgo(iso: string | null): string {
 export class McpServer {
   private _archive: Archive;
   private _missing: boolean;
+  /** Set while archive.db exists but cannot be opened as an archive (QA3-2). */
+  private _damaged: string | null = null;
   piiMode: PiiMode;
   private transform: (s: string) => string;
 
@@ -135,16 +137,23 @@ export class McpServer {
 
   get archive(): Archive { return this._archive; }
   get archiveMissing(): boolean { this.refresh(); return this._missing; }
+  get archiveDamaged(): string | null { this.refresh(); return this._damaged; }
 
   /** Switches from the empty in-memory archive to the real one once it exists, and re-reads the PII setting. */
   private refresh() {
-    if (this._missing && existsSync(join(this.o.dataDir, "archive.db"))) {
+    this._damaged = null;
+    const file = join(this.o.dataDir, "archive.db");
+    if (this._missing && existsSync(file)) {
       try {
         const real = new Archive(this.o.dataDir, { readonly: true });
         this._archive.close();
         this._archive = real;
         this._missing = false;
-      } catch { /* being created by another process right now: try again on the next call */ }
+      } catch (e) {
+        // QA3-2: a damaged file is reported (and not kept open). Anything else, such as an archive
+        // another process is creating right now, is tried again on the next call.
+        if (isDamaged(e)) this._damaged = `the archive is damaged and cannot be read: ${file} (${(e as Error).message}). Move or delete this file and import the exports again.`;
+      }
     }
     // The setting can be changed in the web interface while Claude keeps this server running.
     const mode = resolvePiiMode(this.o.pii, this._archive.getSetting("pii_mcp"));
@@ -203,6 +212,7 @@ export class McpServer {
 
   callTool(name: string, a: Json): string {
     this.refresh();
+    if (this._damaged) throw new Error(this._damaged);
     switch (name) {
       case "search_conversations": {
         if (typeof a.query !== "string" || !a.query.trim()) throw new Error("query is required");
@@ -283,7 +293,8 @@ function pathThrough(c: OcaConversation, msgId: string): OcaMessage[] | null {
 /** stdio loop: one JSON-RPC message per line on stdin, responses on stdout, logs on stderr. */
 export async function runMcpStdio(o: McpOptions): Promise<void> {
   const server = new McpServer(o);
-  process.stderr.write(`pisec mcp ${PISEC_VERSION}: archive ${o.dataDir}${server.archiveMissing ? " (not found: empty until the first import)" : ""}, PII filter: ${server.piiMode}\n`);
+  const damaged = server.archiveDamaged;
+  process.stderr.write(`pisec mcp ${PISEC_VERSION}: archive ${o.dataDir}${damaged ? ` (${damaged})` : server.archiveMissing ? " (not found: empty until the first import)" : ""}, PII filter: ${server.piiMode}\n`);
   const dec = new TextDecoder();
   let buf = "";
   const send = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");

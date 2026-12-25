@@ -26,6 +26,10 @@ const BUSY_TIMEOUT_MS = 5000;
 /** A read-only open of an archive whose schema another process has not finished creating yet. */
 export class ArchiveNotReady extends Error {}
 
+/** SQLite's answer for a file that is not an archive database (damaged, or some other file). */
+export const isDamaged = (e: unknown) =>
+  /^SQLITE_(NOTADB|CORRUPT)/.test(String((e as { code?: string })?.code ?? "")) || /file is not a database|malformed/i.test(String((e as Error)?.message));
+
 const isBusy = (e: unknown) => (e as { code?: string })?.code === "SQLITE_BUSY" || /database is locked/i.test(String((e as Error)?.message));
 
 /** Runs `fn`, retrying briefly while another process holds a lock the busy timeout does not cover. */
@@ -52,21 +56,24 @@ export class Archive implements BlobSink {
     if (!opts.readonly && !opts.memory) mkdirSync(dir, { recursive: true });
     const db = opts.memory ? new Database(":memory:") : new Database(join(dir, "archive.db"), opts.readonly ? { readonly: true } : { create: true });
     this.db = db;
-    // QA3-1: wait for another process's lock instead of failing with "database is locked" at once.
-    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-    if (!opts.readonly) retryBusy(() => db.exec("PRAGMA journal_mode = WAL"));
-    db.exec("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -131072;");
-    if (opts.readonly) {
-      this.schemaVersion = this.userVersion();
-      if (this.schemaVersion < 1) {
-        db.close();
-        throw new ArchiveNotReady("the archive is being created by another process");
+    try {
+      // QA3-1: wait for another process's lock instead of failing with "database is locked" at once.
+      db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+      if (!opts.readonly) retryBusy(() => db.exec("PRAGMA journal_mode = WAL"));
+      db.exec("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -131072;");
+      if (opts.readonly) {
+        this.schemaVersion = this.userVersion();
+        if (this.schemaVersion < 1) throw new ArchiveNotReady("the archive is being created by another process");
+      } else {
+        retryBusy(() => this.migrate());
+        this.schemaVersion = this.userVersion();
       }
-    } else {
-      retryBusy(() => this.migrate());
-      this.schemaVersion = this.userVersion();
+      this.indexer = new Indexer(db);
+    } catch (e) {
+      // QA3-2: a damaged file must not stay open (on Windows it could not be deleted or replaced)
+      db.close();
+      throw e;
     }
-    this.indexer = new Indexer(db);
   }
 
   close() {
