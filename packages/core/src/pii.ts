@@ -19,7 +19,8 @@ export function resolvePiiMode(flag: string | undefined | null, setting: string 
 }
 
 const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  // QA3-3: the body cannot contain another BEGIN, so headers without an END do not each scan to the end
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /\bsk-ant-[A-Za-z0-9_-]{20,}/g, // Anthropic
   /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/g, // OpenAI
   /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g, // Stripe
@@ -42,8 +43,12 @@ const LABELLED_SECRET = /((?:(?:aws_)?secret_access_key|api[_-]?key|secret(?:[_-
 /** Passwords are often shorter: 6+ characters after a password label (QA2-9). */
 const LABELLED_PASSWORD = /((?:password|passwd|пароль)\s*[:=]\s*["']?)([^\s"'`,;]{6,})/gi;
 
-/** Letters of any script, so internationalised addresses (имя@пример.испытание) are masked too. */
-const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
+/**
+ * Letters of any script, so internationalised addresses (имя@пример.испытание) are masked too.
+ * QA3-3: the lookbehind lets a match start only where a run of address characters starts. Without
+ * it a long run without "@" (text from a PDF without spaces) was scanned again from every position.
+ */
+const EMAIL = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
 
 /** 13–19 digits, optionally grouped by spaces or dashes. */
 const CARD = /(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])/g;
