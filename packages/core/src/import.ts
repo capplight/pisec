@@ -21,6 +21,7 @@ export interface ImportSummary {
   newConversations: number;
   updatedConversations: number;
   newMessages: number;
+  /** Always 0 since QA2-3 (no automatic "not in the latest export" marks); kept in the JSON result. */
   missingInThisExport: number;
   warnings: string[];
   error?: string;
@@ -28,13 +29,11 @@ export interface ImportSummary {
 
 export class ImportError extends Error {}
 
-/**
- * Conversations of a source that are absent from a new export are marked "not in the latest export"
- * only when that export looks complete: it contains at least this share of the conversations
- * already in the archive. A small test zip, one part of a Claude export split over several zips or
- * another account's export must not mark the whole archive.
+/*
+ * QA2-3: an import never marks other conversations as "not in the latest export". Exports carry no
+ * reliable account id, may be one part of several zips, may have a broken part skipped, or may be
+ * an older export imported again; every guess gave false marks, and a false mark is worse than none.
  */
-export const FULL_EXPORT_SHARE = 0.5;
 
 /** Thrown inside the import transaction to roll it back. */
 class NothingImported extends Error {}
@@ -67,7 +66,6 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
   summary.importer = `${importer.source}@${importer.version}`;
   const db = archive.db;
   summary.alreadyImported = !!db.query("SELECT 1 FROM imports WHERE sha256 = ?").get(sha);
-  const known = (db.query("SELECT count(*) AS n FROM conversations WHERE source = ? AND is_demo = 0").get(importer.source) as { n: number }).n;
 
   const importId = Number(
     db.query("INSERT INTO imports (sha256, filename, source, importer, imported_at, is_demo) VALUES (?, ?, ?, ?, ?, ?)")
@@ -92,12 +90,6 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
       throw new NothingImported(why
         ? `no conversations could be read from this export: ${why}`
         : "no conversations in this export: nothing to import");
-    }
-    const seenBefore = summary.conversations - summary.newConversations;
-    if (!opts.demo && known > 0 && seenBefore >= known * FULL_EXPORT_SHARE) {
-      summary.missingInThisExport = db
-        .query("UPDATE conversations SET missing = 1 WHERE source = ? AND is_demo = 0 AND (last_import IS NULL OR last_import <> ?)")
-        .run(importer.source, importId).changes;
     }
     db.query("UPDATE imports SET conversations = ?, new_conversations = ?, new_messages = ?, warnings = ? WHERE id = ?").run(
       summary.conversations, summary.newConversations, summary.newMessages, summary.warnings.length ? JSON.stringify(summary.warnings.slice(0, 200)) : null, importId,

@@ -12,7 +12,8 @@ import { messageText, OCA_VERSION, type OcaAttachment, type OcaConversation, typ
 import { sha256Hex, type BlobSink } from "./importer.ts";
 import { Indexer } from "./search.ts";
 
-const SCHEMA_VERSION = 1;
+/** 2: marks "not in the latest export" left by 0.1.0 builds are cleared (QA2-3). */
+const SCHEMA_VERSION = 2;
 
 export interface UpsertResult {
   isNew: boolean;
@@ -39,6 +40,10 @@ export class Archive implements BlobSink {
   private migrate() {
     const v = (this.db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
     if (v >= SCHEMA_VERSION) return;
+    if (v >= 1) {
+      this.db.exec(`UPDATE conversations SET missing = 0; PRAGMA user_version = ${SCHEMA_VERSION}`);
+      return;
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS imports (
         id INTEGER PRIMARY KEY,

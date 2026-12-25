@@ -96,8 +96,11 @@ describe("re-import", () => {
       const back = importZip(a, F["chatgpt-parts.zip"]);
       expect(back.newMessages).toBe(0);
       expect(a.getConversation(`oca:chatgpt:${renamed.id}`)!.title).toBe(renamed.title);
-      // ... but marks conversations absent from that export
-      expect(back.missingInThisExport).toBe(extraCount(24));
+      // ... and, since QA2-3, does not mark the newer conversations as "not in the latest export":
+      // an older export imported again is not evidence that anything was deleted
+      expect(back.missingInThisExport).toBe(0);
+      expect(count(a, "conversations")).toBe(24 + extraCount(24));
+      expect((a.db.query("SELECT count(*) AS n FROM conversations WHERE missing = 1").get() as { n: number }).n).toBe(0);
     });
   });
 

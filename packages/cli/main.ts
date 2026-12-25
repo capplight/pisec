@@ -54,7 +54,6 @@ function printSummary(io: Io, s: ImportSummary) {
     return;
   }
   io.out(`✓ ${s.filename}: ${sourceName(s.source!)} — ${s.conversations} conversations (${s.newConversations} new, ${s.updatedConversations} updated), ${s.newMessages} new messages${s.alreadyImported ? " [this file was imported before]" : ""}`);
-  if (s.missingInThisExport) io.out(`  ${s.missingInThisExport} conversations from earlier exports are not in this one; they stay in the archive.`);
   if (s.warnings.length) {
     io.out(`  ${s.warnings.length} warning(s):`);
     for (const w of s.warnings.slice(0, 10)) io.out(`   - ${w}`);

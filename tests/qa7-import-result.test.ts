@@ -115,12 +115,15 @@ describe("QA-8: a partial export does not mark the whole archive as missing", ()
     });
   });
 
-  test("a full newer export still marks what disappeared", () => {
+  // QA2-3 replaced the 50% heuristic: an older export imported after a newer one used to mark
+  // the newer conversations. No import marks anything automatically now.
+  test("an older export after a newer one marks nothing (QA2-3)", () => {
     withArchive((a) => {
       importZip(a, F["chatgpt-parts-newer.zip"]);
       const s = importZip(a, F["chatgpt-parts.zip"]);
-      expect(s.missingInThisExport).toBeGreaterThan(0);
-      expect(missingCount(a)).toBe(s.missingInThisExport);
+      expect(s.ok).toBe(true);
+      expect(s.missingInThisExport).toBe(0);
+      expect(missingCount(a)).toBe(0);
     });
   });
 });
