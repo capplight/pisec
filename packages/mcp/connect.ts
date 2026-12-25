@@ -58,6 +58,10 @@ export function writeClaudeDesktopConfig(file: string, dataDir: string): { file:
     } catch {
       throw new Error(`${file} is not valid JSON; fix or remove it first (nothing was changed)`);
     }
+    const servers = (cfg as Record<string, unknown> | null)?.mcpServers;
+    if (servers !== undefined && servers !== null && (typeof servers !== "object" || Array.isArray(servers))) {
+      throw new Error(`${file}: "mcpServers" is not an object; fix it first (nothing was changed)`);
+    }
     backup = `${file}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
     copyFileSync(file, backup);
   } else mkdirSync(dirname(file), { recursive: true });

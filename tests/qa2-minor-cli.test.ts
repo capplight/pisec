@@ -1,7 +1,7 @@
 // QA2-5, QA2-10 (small CLI items): a failed import or `demo --remove` must not leave a new empty
 // archive behind, and "conversation not found" is a ✗ line like every other error.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import { buildFixtureSet } from "../fixtures/generator/index.ts";
@@ -76,4 +76,17 @@ describe("QA2-10: export of an unknown id", () => {
     expect(r.code).toBe(1);
     expect(r.err).toStartWith("✗ ");
   });
+});
+
+describe("QA2-10: connect claude-desktop with a strange mcpServers", () => {
+  for (const [name, value] of [["array", [1]], ["string", "x"], ["number", 5]] as const) {
+    test(`mcpServers is ${name}: refused, file unchanged`, async () => {
+      const { writeClaudeDesktopConfig } = await import("../packages/mcp/connect.ts");
+      const file = join(dir, `cfg-${name}.json`);
+      const before = JSON.stringify({ mcpServers: value, keep: 1 });
+      writeFileSync(file, before);
+      expect(() => writeClaudeDesktopConfig(file, join(dir, "d"))).toThrow("mcpServers");
+      expect(readFileSync(file, "utf8")).toBe(before);
+    });
+  }
 });
