@@ -28,6 +28,17 @@ export interface ImportSummary {
 
 export class ImportError extends Error {}
 
+/**
+ * Conversations of a source that are absent from a new export are marked "not in the latest export"
+ * only when that export looks complete: it contains at least this share of the conversations
+ * already in the archive. A small test zip, one part of a Claude export split over several zips or
+ * another account's export must not mark the whole archive.
+ */
+export const FULL_EXPORT_SHARE = 0.5;
+
+/** Thrown inside the import transaction to roll it back. */
+class NothingImported extends Error {}
+
 export function detectImporter(zip: ZipReader): Importer | null {
   return IMPORTERS.find((i) => i.detect(zip)) ?? null;
 }
@@ -56,7 +67,7 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
   summary.importer = `${importer.source}@${importer.version}`;
   const db = archive.db;
   summary.alreadyImported = !!db.query("SELECT 1 FROM imports WHERE sha256 = ?").get(sha);
-  if (opts.keepRaw !== false && !opts.demo) archive.saveRaw(bytes, sha);
+  const known = (db.query("SELECT count(*) AS n FROM conversations WHERE source = ? AND is_demo = 0").get(importer.source) as { n: number }).n;
 
   const importId = Number(
     db.query("INSERT INTO imports (sha256, filename, source, importer, imported_at, is_demo) VALUES (?, ?, ?, ?, ?, ?)")
@@ -76,7 +87,14 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
       else if (r.newMessages > 0) summary.updatedConversations++;
       summary.newMessages += r.newMessages;
     }
-    if (summary.conversations > 0 && !opts.demo) {
+    if (summary.conversations === 0) {
+      const why = summary.warnings.slice(0, 3).join("; ");
+      throw new NothingImported(why
+        ? `no conversations could be read from this export: ${why}`
+        : "no conversations in this export: nothing to import");
+    }
+    const seenBefore = summary.conversations - summary.newConversations;
+    if (!opts.demo && known > 0 && seenBefore >= known * FULL_EXPORT_SHARE) {
       summary.missingInThisExport = db
         .query("UPDATE conversations SET missing = 1 WHERE source = ? AND is_demo = 0 AND (last_import IS NULL OR last_import <> ?)")
         .run(importer.source, importId).changes;
@@ -89,8 +107,12 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
     run();
   } catch (e) {
     db.query("DELETE FROM imports WHERE id = ?").run(importId);
-    summary.error = `import failed: ${(e as Error).message}`;
+    summary.error = e instanceof NothingImported ? e.message : `import failed: ${(e as Error).message}`;
     return summary;
+  }
+  // The original zip is kept only for exports that were really imported.
+  if (opts.keepRaw !== false && !opts.demo) {
+    try { archive.saveRaw(bytes, sha); } catch (e) { summary.warnings.push(`the original zip was not saved to raw/: ${(e as Error).message}`); }
   }
   summary.ok = true;
   return summary;
