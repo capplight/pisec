@@ -182,7 +182,8 @@ function makeConversation(opts: GenOptions, i: number, gen: 1 | 2): GenConversat
       parent = newLeaf;
     }
   }
-  const updateTime = Math.max(...msgs.map((m) => m.time));
+  // renaming a chat bumps its update time at the vendor
+  const updateTime = Math.max(...msgs.map((m) => m.time)) + (gen === 2 && i % 7 === 3 ? 3600 : 0);
   return { index: i, id, title, topic: topic.key, lang: topic.lang, createTime, updateTime, messages: msgs, currentNode: parent ?? msgs[msgs.length - 1].id };
 }
 
