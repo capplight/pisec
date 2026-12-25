@@ -19,3 +19,10 @@ build/
 target/
 .vercel
 *.log
+# Pisec: archives, binaries, generated fixtures
+*.zip
+*.exe
+/tmp/
+/.pisec/
+/fixtures/out/
+/bench-out/

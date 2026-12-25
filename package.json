@@ -1,0 +1,24 @@
+{
+  "name": "pisec",
+  "version": "0.1.0",
+  "description": "Local, private archive of your AI chats (ChatGPT, Claude, ...) with search and MCP",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": { "pisec": "packages/cli/main.ts" },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p .",
+    "pisec": "bun packages/cli/main.ts",
+    "build": "bun build --compile --minify packages/cli/main.ts --outfile dist/pisec",
+    "fixtures": "bun fixtures/generator/cli.ts",
+    "bench": "bun scripts/bench.ts"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "typescript": "^5.6.0"
+  }
+}
