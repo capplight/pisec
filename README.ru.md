@@ -10,7 +10,7 @@ English: [README.md](README.md)
 [![ci](https://github.com/capplight/pisec/actions/workflows/ci.yml/badge.svg)](https://github.com/capplight/pisec/actions/workflows/ci.yml)
 
 **Статус: v0.1.0, MVP (этап 1) готов.** Импорт (ChatGPT, Claude), поиск, веб-интерфейс, MCP,
-фильтр личных данных и CLI работают целиком и покрыты 177 тестами на Windows, macOS и Linux.
+фильтр личных данных и CLI работают целиком и покрыты 412 тестами на Windows, macOS и Linux.
 На настоящих экспортах вендоров ещё не проверялось — форматы сделаны по публичным описаниям. Что не готово —
 [docs/ЧТО-НЕ-ГОТОВО.md](docs/ЧТО-НЕ-ГОТОВО.md), замеры — [docs/БЕНЧМАРК.md](docs/БЕНЧМАРК.md).
 
