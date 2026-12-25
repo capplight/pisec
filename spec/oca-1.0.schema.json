@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/capplight/pisec/spec/oca-1.0.schema.json",
+  "title": "OCA 1.0 conversation (one JSONL line)",
+  "type": "object",
+  "required": ["oca", "id", "source", "source_id", "title", "capture", "active_leaf", "messages"],
+  "properties": {
+    "oca": { "const": "1.0" },
+    "id": { "type": "string", "pattern": "^oca:[a-z0-9_-]+:.+$" },
+    "source": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
+    "source_id": { "type": "string", "minLength": 1 },
+    "url": { "type": ["string", "null"] },
+    "title": { "type": "string" },
+    "created_at": { "$ref": "#/$defs/time" },
+    "updated_at": { "$ref": "#/$defs/time" },
+    "project": {
+      "type": ["object", "null"],
+      "required": ["id"],
+      "properties": { "id": { "type": "string" }, "name": { "type": ["string", "null"] } }
+    },
+    "capture": {
+      "type": "object",
+      "required": ["method", "importer", "captured_at"],
+      "properties": {
+        "method": { "type": "string", "examples": ["official_export", "dom", "manual"] },
+        "importer": { "type": "string", "examples": ["chatgpt@0.1.0"] },
+        "raw_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "captured_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "active_leaf": { "type": ["string", "null"] },
+    "messages": { "type": "array", "items": { "$ref": "#/$defs/message" } },
+    "attachments": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["available"],
+        "properties": {
+          "size": { "type": ["integer", "null"] },
+          "mime": { "type": ["string", "null"] },
+          "name": { "type": ["string", "null"] },
+          "available": { "type": "boolean" }
+        }
+      }
+    },
+    "meta": { "type": "object" }
+  },
+  "$defs": {
+    "time": { "type": ["string", "null"], "format": "date-time" },
+    "ref": { "type": ["string", "null"], "pattern": "^(sha256:[0-9a-f]{64}|missing:.+)$" },
+    "message": {
+      "type": "object",
+      "required": ["id", "parent", "role", "content"],
+      "properties": {
+        "id": { "type": "string" },
+        "parent": { "type": ["string", "null"] },
+        "role": { "enum": ["user", "assistant", "system", "tool"] },
+        "model": { "type": ["string", "null"] },
+        "created_at": { "$ref": "#/$defs/time" },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/part" } },
+        "meta": { "type": "object" }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        { "properties": { "type": { "const": "text" }, "text": { "type": "string" } }, "required": ["text"] },
+        { "properties": { "type": { "const": "code" }, "text": { "type": "string" }, "language": { "type": ["string", "null"] } }, "required": ["text"] },
+        { "properties": { "type": { "const": "attachment" }, "ref": { "$ref": "#/$defs/ref" }, "name": { "type": ["string", "null"] }, "mime": { "type": ["string", "null"] } }, "required": ["ref"] },
+        { "properties": { "type": { "const": "image_generated" }, "ref": { "$ref": "#/$defs/ref" }, "prompt": { "type": ["string", "null"] } }, "required": ["ref"] },
+        { "properties": { "type": { "const": "tool_call" }, "name": { "type": "string" }, "input": {} }, "required": ["name"] },
+        { "properties": { "type": { "const": "tool_result" }, "name": { "type": ["string", "null"] }, "text": { "type": ["string", "null"] }, "output": {} } },
+        { "properties": { "type": { "const": "thinking" }, "text": { "type": "string" } }, "required": ["text"] },
+        { "properties": { "type": { "const": "citation" }, "title": { "type": ["string", "null"] }, "url": { "type": ["string", "null"] }, "text": { "type": ["string", "null"] } } },
+        { "properties": { "type": { "const": "audio" }, "ref": { "$ref": "#/$defs/ref" }, "transcript": { "type": ["string", "null"] } }, "required": ["ref"] },
+        { "properties": { "type": { "const": "unknown" }, "raw": {} }, "required": ["raw"] }
+      ]
+    }
+  }
+}
