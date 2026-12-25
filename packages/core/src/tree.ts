@@ -1,17 +1,26 @@
 /** Helpers for message trees (branches). */
 import type { OcaMessage } from "./oca.ts";
 
-/** Removes parent links that would form a cycle. */
+/**
+ * Removes parent links that would form a cycle. Linear: every message is walked at most once
+ * (0 = not seen, 1 = on the current walk, 2 = known to lead to a root). In a cycle the link
+ * from its first message reached on the walk is cut, so messages hanging below stay attached.
+ */
 export function breakCycles(msgs: Map<string, OcaMessage>) {
   const byId = new Map([...msgs.values()].map((m) => [m.id, m]));
-  for (const m of byId.values()) {
-    const seen = new Set<string>([m.id]);
-    let cur = m.parent ? byId.get(m.parent) : undefined;
-    while (cur) {
-      if (seen.has(cur.id)) { m.parent = null; break; }
-      seen.add(cur.id);
+  const state = new Map<string, 1 | 2>();
+  const path: OcaMessage[] = [];
+  for (const start of byId.values()) {
+    if (state.has(start.id)) continue;
+    let cur: OcaMessage | undefined = start;
+    while (cur && !state.has(cur.id)) {
+      state.set(cur.id, 1);
+      path.push(cur);
       cur = cur.parent ? byId.get(cur.parent) : undefined;
     }
+    if (cur && state.get(cur.id) === 1) cur.parent = null; // back on this walk: a cycle, entered at `cur`
+    for (const m of path) state.set(m.id, 2);
+    path.length = 0;
   }
 }
 
