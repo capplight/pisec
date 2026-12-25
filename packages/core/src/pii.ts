@@ -34,10 +34,16 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bhf_[A-Za-z0-9]{30,}/g, // Hugging Face
 ];
 
-/** `password = "…"`, `api_key: …` and similar: keep the label, mask the value. */
-const LABELLED_SECRET = /((?:api[_-]?key|secret(?:[_-]?key)?|access[_-]?token|auth[_-]?token|token|password|passwd|пароль|ключ)\s*[:=]\s*["']?)([^\s"'`,;]{8,})/gi;
+/** `Authorization: Bearer <token>` (QA2-9): keep the word, mask the token. */
+const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+\/-]{16,}=*/gi;
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+/** `password = "…"`, `api_key: …` and similar: keep the label, mask the value. */
+const LABELLED_SECRET = /((?:(?:aws_)?secret_access_key|api[_-]?key|secret(?:[_-]?key)?|access[_-]?token|auth[_-]?token|token|password|passwd|пароль|ключ)\s*[:=]\s*["']?)([^\s"'`,;]{8,})/gi;
+/** Passwords are often shorter: 6+ characters after a password label (QA2-9). */
+const LABELLED_PASSWORD = /((?:password|passwd|пароль)\s*[:=]\s*["']?)([^\s"'`,;]{6,})/gi;
+
+/** Letters of any script, so internationalised addresses (имя@пример.испытание) are masked too. */
+const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
 
 /** 13–19 digits, optionally grouped by spaces or dashes. */
 const CARD = /(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])/g;
@@ -62,11 +68,13 @@ export function redact(text: string): RedactResult {
   const counts: Record<PiiKind, number> = { email: 0, phone: 0, card: 0, "api-key": 0 };
   let t = text;
   for (const re of SECRET_PATTERNS) t = t.replace(re, () => { counts["api-key"]++; return "[api-key]"; });
-  t = t.replace(LABELLED_SECRET, (m, label: string, value: string) => {
-    if (value === "[api-key]") return m;
+  t = t.replace(BEARER, (_m, word: string) => { counts["api-key"]++; return `${word}[api-key]`; });
+  const labelled = (m: string, label: string, value: string) => {
+    if (value === "[api-key]" || value === "[secret]") return m;
     counts["api-key"]++;
     return `${label}[secret]`;
-  });
+  };
+  t = t.replace(LABELLED_SECRET, labelled).replace(LABELLED_PASSWORD, labelled);
   t = t.replace(EMAIL, () => { counts.email++; return "[email]"; });
   t = t.replace(CARD, (m) => {
     const d = m.replace(/\D/g, "");
