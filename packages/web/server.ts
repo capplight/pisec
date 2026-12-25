@@ -48,6 +48,10 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
+function plain(text: string, status: number): Response {
+  return new Response(text, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}
+
 const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "x-frame-options": "DENY",
@@ -75,10 +79,21 @@ export function startServer(o: ServerOptions): RunningServer {
     hostname: "127.0.0.1",
     port: o.port ?? 0,
     maxRequestBodySize: MAX_UPLOAD,
+    // Never Bun's debug error page: it shows the stack, source and the working directory.
+    development: false,
+    error() {
+      return plain("Internal error", 500);
+    },
     async fetch(req) {
-      const url = new URL(req.url);
-      const host = req.headers.get("host") ?? "";
-      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return new Response("Forbidden host", { status: 403 });
+      // The Host check comes first: the URL is built from it and may not even parse.
+      const host = (req.headers.get("host") ?? "").toLowerCase();
+      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return plain("Forbidden host", 403);
+      let url: URL;
+      try {
+        url = new URL(req.url);
+      } catch {
+        return plain("Bad request", 400);
+      }
       if (req.method === "OPTIONS") return new Response(null, { status: 403 });
 
       if (url.pathname === "/" && req.method === "GET") {
