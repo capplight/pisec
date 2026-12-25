@@ -95,3 +95,21 @@ describe("web UI page", () => {
     expect(Object.keys(dict.ru).sort()).toEqual(Object.keys(dict.en).sort());
   });
 });
+
+describe("web connect", () => {
+  test("mcp-config and claude-desktop connect write to the configured file", async () => {
+    const dir = tempDir();
+    const file = dir + "/claude_desktop_config.json";
+    const s2 = startServer({ dataDir: tempDir(), claudeDesktopConfig: file });
+    try {
+      const h = { "X-Pisec-Token": s2.token };
+      const b = `http://127.0.0.1:${s2.port}`;
+      const cfg = await (await fetch(b + "/api/mcp-config", { headers: h })).json();
+      expect(cfg.claudeDesktop.file).toBe(file);
+      expect(cfg.claudeCode).toContain("claude mcp add pisec");
+      const r = await (await fetch(b + "/api/connect/claude-desktop", { method: "POST", headers: h })).json();
+      expect(r.file).toBe(file);
+      expect(JSON.parse(await Bun.file(file).text()).mcpServers.pisec.args).toContain("mcp");
+    } finally { s2.stop(); }
+  });
+});

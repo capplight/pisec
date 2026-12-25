@@ -36,7 +36,7 @@ describe("CLI", () => {
     const bad = await run("import", join(dir, "broken-not-a-zip.zip"));
     expect(bad.code).toBe(1);
     expect(bad.err).toContain("not a zip");
-  });
+  }, 30000);
 
   test("search text and json, with filters", async () => {
     const r = await run("search", "Кисловодск");

@@ -101,6 +101,9 @@ const I18N = {
     user: "You", assistant: "Assistant", system: "System", tool: "Tool", version: (i, n) => `version ${i}/${n}`,
     attachment: "Attachment", notIncluded: "file not included in the export", thinking: "Thinking", toolCall: "Tool call", toolResult: "Tool result",
     generated: "Generated image", unknown: "Unsupported content", missing: "not in the latest export",
+    connectTitle: "Use your archive from Claude (MCP)", connectDesktop: "Connect to Claude Desktop", connectCode: "Claude Code: run this command",
+    connected: (f) => `Done: ${f} updated (a backup was made). Restart Claude Desktop.`, copy: "Copy",
+    connectNote: "Claude will search the archive on your computer; personal data (emails, phones, cards, keys) is masked by default.",
     stats: (c, m) => `${c} conversations · ${m} messages`, messages: "messages", error: "Error", untitled: "(untitled)", branches: "branches",
   },
   ru: {
@@ -116,6 +119,9 @@ const I18N = {
     user: "Вы", assistant: "Ассистент", system: "Система", tool: "Инструмент", version: (i, n) => `версия ${i}/${n}`,
     attachment: "Вложение", notIncluded: "файла нет в экспорте", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
     generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", missing: "нет в последнем экспорте",
+    connectTitle: "Архив в Claude (MCP)", connectDesktop: "Подключить к Claude Desktop", connectCode: "Claude Code: выполните команду",
+    connected: (f) => `Готово: обновлён ${f} (сделана резервная копия). Перезапустите Claude Desktop.`, copy: "Копировать",
+    connectNote: "Claude будет искать в архиве на вашем компьютере; личные данные (почта, телефоны, карты, ключи) по умолчанию скрываются.",
     stats: (c, m) => `Разговоров: ${c} · сообщений: ${m}`, messages: "сообщ.", error: "Ошибка", untitled: "(без названия)", branches: "ветки",
   },
 };
@@ -174,6 +180,18 @@ function snippetHtml(sn) {
   return out + esc(sn.text.slice(pos));
 }
 
+async function connectCard() {
+  const cfg = await api("/api/mcp-config");
+  const d = document.createElement("div");
+  d.className = "card";
+  d.innerHTML = `<h3>${esc(T("connectTitle"))}</h3><p class="muted">${esc(T("connectNote"))}</p>
+    <p><button id="connDesk">${esc(T("connectDesktop"))}</button> <span class="muted">${esc(cfg.claudeDesktop.file)}</span></p>
+    <p>${esc(T("connectCode"))}:</p><div class="row"><code style="flex:1;overflow-x:auto;white-space:nowrap">${esc(cfg.claudeCode)}</code><button id="copyCode">${esc(T("copy"))}</button></div>`;
+  d.querySelector("#connDesk").onclick = async () => { try { const r = await api("/api/connect/claude-desktop", { method: "POST" }); alert(T("connected", r.file)); } catch (e) { alert(T("error") + ": " + e.message); } };
+  d.querySelector("#copyCode").onclick = () => copyText(cfg.claudeCode);
+  return d;
+}
+
 async function showHome() {
   const v = $("#view");
   if (!stats.conversations) {
@@ -187,12 +205,14 @@ async function showHome() {
       <div class="card help"><h3>${esc(T("howTitle"))}</h3><ul><li>${esc(T("howChatgpt"))}</li><li>${esc(T("howClaude"))}</li></ul><p class="muted">${esc(T("privacy"))}</p></div>`;
     $("#pick").onclick = (e) => { e.preventDefault(); $("#file").click(); };
     $("#demoBtn").onclick = loadDemo;
+    v.appendChild(await connectCard());
     return;
   }
   const list = await api("/api/conversations?limit=50");
   v.innerHTML = `<div class="row"><h2>${esc(T("recent"))}</h2><span class="spacer"></span><span class="muted">${esc(T("stats", stats.conversations, stats.messages))}</span></div>` +
     list.map((c) => `<div class="card hit" data-id="${esc(c.id)}"><h3>${esc(c.title || T("untitled"))}</h3><div class="row muted">${badge(c.source)} ${c.is_demo ? `<span class="badge demo">demo</span>` : ""}<span>${esc(fmtDate(c.updated_at))}</span><span>· ${c.message_count} ${esc(T("messages"))}</span>${c.missing ? `<span>· ${esc(T("missing"))}</span>` : ""}</div></div>`).join("");
   v.querySelectorAll(".hit").forEach((el) => el.onclick = () => go({ c: el.dataset.id }));
+  v.appendChild(await connectCard());
 }
 
 async function loadDemo() {

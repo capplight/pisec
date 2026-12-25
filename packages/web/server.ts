@@ -16,6 +16,7 @@ import { importZip } from "../core/src/import.ts";
 import { contextPack, renderMarkdown } from "../core/src/render.ts";
 import { search } from "../core/src/search.ts";
 import { PISEC_VERSION } from "../core/src/version.ts";
+import { claudeCodeCommand, claudeDesktopConfigPath, mcpLaunch, writeClaudeDesktopConfig } from "../mcp/connect.ts";
 import UI_RAW from "./ui/app.html" with { type: "text" };
 
 /** The UI page, embedded into the binary as text. */
@@ -25,6 +26,8 @@ export interface ServerOptions {
   dataDir: string;
   port?: number;
   token?: string;
+  /** Claude Desktop config file (tests override it). */
+  claudeDesktopConfig?: string;
 }
 
 export interface RunningServer {
@@ -96,7 +99,7 @@ export function startServer(o: ServerOptions): RunningServer {
       if (!headerOk && !blobOk) return json({ error: "unauthorized" }, 401);
 
       try {
-        return await handleApi(req, url, archive);
+        return await handleApi(req, url, archive, o);
       } catch (e) {
         return json({ error: (e as Error).message }, 500);
       }
@@ -112,7 +115,7 @@ export function startServer(o: ServerOptions): RunningServer {
   };
 }
 
-async function handleApi(req: Request, url: URL, a: Archive): Promise<Response> {
+async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): Promise<Response> {
   const p = url.pathname;
   const q = url.searchParams;
   const GET = req.method === "GET";
@@ -178,6 +181,16 @@ async function handleApi(req: Request, url: URL, a: Archive): Promise<Response> 
       .map((c) => ({ conversation: c, messageIds: body.messageIds?.[c.id] }));
     const text = contextPack(items, { lang: body.lang === "ru" ? "ru" : "en", topic: body.topic || undefined });
     return json({ text, conversations: items.length });
+  }
+
+  if (GET && p === "/api/mcp-config") {
+    return json({
+      claudeDesktop: { file: o.claudeDesktopConfig ?? claudeDesktopConfigPath(), entry: { mcpServers: { pisec: mcpLaunch(o.dataDir) } } },
+      claudeCode: claudeCodeCommand(o.dataDir),
+    });
+  }
+  if (POST && p === "/api/connect/claude-desktop") {
+    return json(writeClaudeDesktopConfig(o.claudeDesktopConfig ?? claudeDesktopConfigPath(), o.dataDir));
   }
 
   return json({ error: "not found" }, 404);

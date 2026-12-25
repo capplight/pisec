@@ -1,4 +1,262 @@
-/** MCP server over stdio (implemented in a later step). */
-export async function runMcpStdio(_o: { dataDir: string; pii?: "mask" | "off" }): Promise<void> {
-  throw new Error("pisec mcp: not implemented yet");
+/**
+ * MCP server (stdio transport, JSON-RPC 2.0, newline-delimited) — read-only tools over the archive.
+ * Implemented without the SDK to keep the binary small and dependency-free.
+ * Spec: https://modelcontextprotocol.io/specification
+ */
+import { Archive } from "../core/src/archive.ts";
+import { activeBranch, type OcaConversation, type OcaMessage } from "../core/src/oca.ts";
+import { makePiiTransform, resolvePiiMode, type PiiMode } from "../core/src/pii.ts";
+import { fmtDate, renderMarkdown, renderPart, sourceName } from "../core/src/render.ts";
+import { resolveConversationId } from "../core/src/resolve.ts";
+import { markSnippet, search } from "../core/src/search.ts";
+import { PISEC_VERSION } from "../core/src/version.ts";
+
+export const SUPPORTED_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+export interface McpOptions {
+  dataDir: string;
+  /** PII filter for tool output; default comes from the archive setting `pii_mcp` (mask). */
+  pii?: PiiMode;
+}
+
+type Json = Record<string, any>;
+export interface RpcRequest { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: Json }
+
+export const TOOLS = [
+  {
+    name: "search_conversations",
+    title: "Search past AI conversations",
+    description: "Full-text search (Russian and English morphology) over the user's archived conversations with ChatGPT, Claude and other assistants. Returns matching conversations with source, date, snippet and id. Cite the source and date when you use a result.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words to search. \"exact phrase\", -exclude, prefix* are supported." },
+        source: { type: "string", description: "Only this source, e.g. chatgpt or claude" },
+        from: { type: "string", description: "From date, YYYY-MM-DD" },
+        to: { type: "string", description: "To date, YYYY-MM-DD (inclusive)" },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
+      },
+      required: ["query"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_conversation",
+    title: "Read a conversation",
+    description: "Returns a conversation as Markdown (the active branch by default), trimmed to a token budget.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Conversation id from search_conversations" },
+        branch: { type: "string", enum: ["active", "all"], default: "active" },
+        max_tokens: { type: "integer", minimum: 200, maximum: 50000, default: 4000 },
+      },
+      required: ["id"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_messages",
+    title: "Read messages around a match",
+    description: "Returns the messages around one message of a conversation (for example the message_id of a search hit).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Conversation id" },
+        around_message_id: { type: "string", description: "Message id to centre on" },
+        window: { type: "integer", minimum: 0, maximum: 20, default: 3, description: "Messages before and after" },
+      },
+      required: ["id", "around_message_id"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "archive_stats",
+    title: "Archive overview",
+    description: "What is in the archive per source and how fresh it is (last import, newest message).",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+];
+
+const INSTRUCTIONS =
+  "Pisec is the user's local archive of past conversations with AI assistants (ChatGPT, Claude, ...). " +
+  "Use search_conversations to find what the user discussed before, then get_messages or get_conversation for details. " +
+  "Always cite the source and date of facts taken from the archive. Personal data may be masked as [email], [phone], [card], [api-key].";
+
+const charsForTokens = (t: number) => t * 3;
+
+function daysAgo(iso: string | null): string {
+  if (!iso) return "never";
+  const d = Math.floor((Date.now() - Date.parse(iso)) / 86400000);
+  return d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
+}
+
+export class McpServer {
+  readonly archive: Archive;
+  readonly piiMode: PiiMode;
+  private transform: (s: string) => string;
+
+  constructor(o: McpOptions) {
+    this.archive = new Archive(o.dataDir);
+    this.piiMode = resolvePiiMode(o.pii, this.archive.getSetting("pii_mcp"));
+    this.transform = makePiiTransform(this.piiMode);
+  }
+
+  close() {
+    this.archive.close();
+  }
+
+  /** Handles one JSON-RPC message; returns the response, or null for notifications. */
+  handle(msg: RpcRequest): Json | null {
+    const isNotification = msg?.id === undefined || msg?.id === null;
+    const reply = (result: unknown) => (isNotification ? null : { jsonrpc: "2.0", id: msg.id, result });
+    const fail = (code: number, message: string) => (isNotification ? null : { jsonrpc: "2.0", id: msg?.id ?? null, error: { code, message } });
+    if (!msg || typeof msg.method !== "string") return { jsonrpc: "2.0", id: msg?.id ?? null, error: { code: -32600, message: "Invalid Request" } };
+    try {
+      switch (msg.method) {
+        case "initialize": {
+          const asked = msg.params?.protocolVersion;
+          return reply({
+            protocolVersion: SUPPORTED_PROTOCOLS.includes(asked) ? asked : SUPPORTED_PROTOCOLS[0],
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { name: "pisec", title: "Pisec - archive of your AI chats", version: PISEC_VERSION },
+            instructions: INSTRUCTIONS,
+          });
+        }
+        case "notifications/initialized":
+        case "notifications/cancelled":
+          return null;
+        case "ping":
+          return reply({});
+        case "tools/list":
+          return reply({ tools: TOOLS });
+        case "tools/call": {
+          const name = msg.params?.name;
+          const args = (msg.params?.arguments ?? {}) as Json;
+          if (!TOOLS.some((t) => t.name === name)) return fail(-32602, `Unknown tool: ${name}`);
+          try {
+            const text = this.callTool(name, args);
+            return reply({ content: [{ type: "text", text: this.transform(text) }], isError: false });
+          } catch (e) {
+            return reply({ content: [{ type: "text", text: `Error: ${(e as Error).message}` }], isError: true });
+          }
+        }
+        default:
+          return fail(-32601, `Method not found: ${msg.method}`);
+      }
+    } catch (e) {
+      return fail(-32603, (e as Error).message);
+    }
+  }
+
+  callTool(name: string, a: Json): string {
+    switch (name) {
+      case "search_conversations": {
+        if (typeof a.query !== "string" || !a.query.trim()) throw new Error("query is required");
+        const limit = Math.min(Math.max(Number(a.limit ?? 10) || 10, 1), 50);
+        const r = search(this.archive.db, { query: a.query, source: a.source || null, from: a.from || null, to: a.to || null, limit });
+        if (!r.hits.length) return `No conversations found for "${a.query}".`;
+        const lines = r.hits.map((h, i) =>
+          `${i + 1}. [${sourceName(h.source)}, ${fmtDate(h.message_created_at ?? h.conversation_created_at, false)}] ${h.title}\n` +
+          `   ${markSnippet(h.snippet)}\n` +
+          `   id: ${h.conversation_id}${h.message_id ? ` · message_id: ${h.message_id}` : ""}${h.url ? ` · ${h.url}` : ""}`);
+        return `Found ${r.total} conversation(s) for "${a.query}" (showing ${r.hits.length}):\n\n${lines.join("\n\n")}`;
+      }
+      case "get_conversation": {
+        const c = this.load(a.id);
+        const md = renderMarkdown(c, { branches: a.branch === "all" ? "all" : "active", attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) });
+        const max = charsForTokens(Number(a.max_tokens ?? 4000) || 4000);
+        if (md.length <= max) return md;
+        return md.slice(0, max) + `\n\n[truncated: ${md.length - max} more characters. Use get_messages with a message id to read a specific part.]`;
+      }
+      case "get_messages": {
+        const c = this.load(a.id);
+        const win = Math.min(Math.max(Number(a.window ?? 3), 0), 20);
+        const path = pathThrough(c, String(a.around_message_id ?? ""));
+        if (!path) throw new Error(`message not found: ${a.around_message_id}`);
+        const i = path.findIndex((m) => m.id === a.around_message_id);
+        const slice = path.slice(Math.max(0, i - win), i + win + 1);
+        const head = `${c.title} — ${sourceName(c.source)}, ${fmtDate(c.created_at, false)}${c.url ? ` (${c.url})` : ""}\nid: ${c.id}`;
+        const body = slice.map((m) => {
+          const text = m.content.map((p) => renderPart(p)).filter((s) => s.trim()).join("\n");
+          return `--- ${m.role}${m.model ? ` (${m.model})` : ""}, ${fmtDate(m.created_at)} · message_id: ${m.id}${m.id === a.around_message_id ? " <- match" : ""}\n${text}`;
+        });
+        return `${head}\n\n${body.join("\n\n")}`;
+      }
+      case "archive_stats": {
+        const s = this.archive.stats();
+        if (!s.conversations) return "The archive is empty. Ask the user to import a ChatGPT or Claude export (pisec import <zip> or the web interface).";
+        const lines = s.sources.map((x) => `- ${sourceName(x.source)}: ${x.conversations} conversations, ${x.messages} messages; newest message ${fmtDate(x.latest_message_at, false)}; last export imported ${daysAgo(x.last_import_at)}`);
+        return `Archive: ${s.conversations} conversations, ${s.messages} messages${s.demo_conversations ? ` (${s.demo_conversations} are fictional demo data)` : ""}. PII filter: ${this.piiMode}.\n${lines.join("\n")}`;
+      }
+    }
+    throw new Error(`unknown tool ${name}`);
+  }
+
+  private load(ref: unknown): OcaConversation {
+    const id = typeof ref === "string" ? resolveConversationId(this.archive, ref) : null;
+    const c = id ? this.archive.getConversation(id) : null;
+    if (!c) throw new Error(`conversation not found: ${String(ref)}`);
+    return c;
+  }
+}
+
+/** Root → message, then continue down the newest children. */
+function pathThrough(c: OcaConversation, msgId: string): OcaMessage[] | null {
+  const byId = new Map(c.messages.map((m) => [m.id, m]));
+  const target = byId.get(msgId);
+  if (!target) return null;
+  const active = activeBranch(c.messages, c.active_leaf);
+  if (active.some((m) => m.id === msgId)) return active;
+  const up: OcaMessage[] = [];
+  const seen = new Set<string>();
+  for (let cur: OcaMessage | undefined = target; cur && !seen.has(cur.id); cur = cur.parent ? byId.get(cur.parent) : undefined) {
+    seen.add(cur.id);
+    up.unshift(cur);
+  }
+  const kids = new Map<string, OcaMessage[]>();
+  for (const m of c.messages) if (m.parent) (kids.get(m.parent) ?? kids.set(m.parent, []).get(m.parent)!).push(m);
+  let cur = target;
+  while (kids.get(cur.id)?.length && up.length < 10000) {
+    cur = kids.get(cur.id)!.at(-1)!;
+    up.push(cur);
+  }
+  return up;
+}
+
+/** stdio loop: one JSON-RPC message per line on stdin, responses on stdout, logs on stderr. */
+export async function runMcpStdio(o: McpOptions): Promise<void> {
+  const server = new McpServer(o);
+  process.stderr.write(`pisec mcp ${PISEC_VERSION}: archive ${o.dataDir}, PII filter: ${server.piiMode}\n`);
+  const dec = new TextDecoder();
+  let buf = "";
+  const send = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
+  const handleLine = (line: string) => {
+    let msg: unknown;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+      return;
+    }
+    for (const m of Array.isArray(msg) ? msg : [msg]) {
+      const res = server.handle(m as RpcRequest);
+      if (res) send(res);
+    }
+  };
+  const reader = Bun.stdin.stream().getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) handleLine(line);
+    }
+  }
+  if (buf.trim()) handleLine(buf.trim());
+  server.close();
 }
