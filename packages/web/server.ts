@@ -59,6 +59,14 @@ function intParam(q: URLSearchParams, name: string, def: number, min: number, ma
   return Math.min(Math.max(Number(v), min), max);
 }
 
+/** Optional date parameter: YYYY-MM-DD or an ISO date-time; anything else → 400. */
+function dateParam(q: URLSearchParams, name: string): string | null {
+  const v = q.get(name);
+  if (!v) return null;
+  if (!/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(v) || Number.isNaN(Date.parse(v))) throw new ClientError(`${name} must be a date like 2024-05-31`);
+  return v;
+}
+
 /** JSON object body; anything else → 400. */
 async function jsonBody(req: Request): Promise<Record<string, unknown>> {
   let v: unknown;
@@ -167,7 +175,7 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
   if (GET && p === "/api/search") {
     const role = q.get("role");
     return json(search(a.db, {
-      query: q.get("q") ?? "", source: q.get("source") || null, from: q.get("from") || null, to: q.get("to") || null,
+      query: q.get("q") ?? "", source: q.get("source") || null, from: dateParam(q, "from"), to: dateParam(q, "to"),
       role: role === "user" || role === "assistant" ? role : null,
       limit: intParam(q, "limit", 30, 1, 200), offset: intParam(q, "offset", 0, 0, 1_000_000),
     }));

@@ -88,6 +88,25 @@ const INSTRUCTIONS =
 
 const charsForTokens = (t: number) => t * 3;
 
+/** Optional date argument: YYYY-MM-DD or an ISO date-time. */
+function dateArg(a: Json, name: string): string | null {
+  const v = a[name];
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(v) || Number.isNaN(Date.parse(v))) {
+    throw new Error(`${name} must be a date like 2024-05-31`);
+  }
+  return v;
+}
+
+/** Integer argument (a number or a numeric string), clamped to the schema range; absent → default. */
+function intArg(a: Json, name: string, def: number, min: number, max: number): number {
+  const v = a[name];
+  if (v === undefined || v === null || v === "") return def;
+  const n = typeof v === "number" ? v : typeof v === "string" && /^-?\d+$/.test(v.trim()) ? Number(v) : NaN;
+  if (!Number.isInteger(n)) throw new Error(`${name} must be an integer from ${min} to ${max}`);
+  return Math.min(Math.max(n, min), max);
+}
+
 function daysAgo(iso: string | null): string {
   if (!iso) return "never";
   const d = Math.floor((Date.now() - Date.parse(iso)) / 86400000);
@@ -159,8 +178,8 @@ export class McpServer {
     switch (name) {
       case "search_conversations": {
         if (typeof a.query !== "string" || !a.query.trim()) throw new Error("query is required");
-        const limit = Math.min(Math.max(Number(a.limit ?? 10) || 10, 1), 50);
-        const r = search(this.archive.db, { query: a.query, source: a.source || null, from: a.from || null, to: a.to || null, limit, transform: this.transform });
+        const limit = intArg(a, "limit", 10, 1, 50);
+        const r = search(this.archive.db, { query: a.query, source: a.source || null, from: dateArg(a, "from"), to: dateArg(a, "to"), limit, transform: this.transform });
         if (!r.hits.length) return `No conversations found for "${a.query}".`;
         const lines = r.hits.map((h, i) =>
           `${i + 1}. [${sourceName(h.source)}, ${fmtDate(h.message_created_at ?? h.conversation_created_at, false)}] ${h.title}\n` +
@@ -171,13 +190,13 @@ export class McpServer {
       case "get_conversation": {
         const c = this.load(a.id);
         const md = renderMarkdown(c, { branches: a.branch === "all" ? "all" : "active", attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) });
-        const max = charsForTokens(Number(a.max_tokens ?? 4000) || 4000);
+        const max = charsForTokens(intArg(a, "max_tokens", 4000, 200, 50000));
         if (md.length <= max) return md;
         return md.slice(0, max) + `\n\n[truncated: ${md.length - max} more characters. Use get_messages with a message id to read a specific part.]`;
       }
       case "get_messages": {
         const c = this.load(a.id);
-        const win = Math.min(Math.max(Number(a.window ?? 3), 0), 20);
+        const win = intArg(a, "window", 3, 0, 20);
         const path = pathThrough(c, String(a.around_message_id ?? ""));
         if (!path) throw new Error(`message not found: ${a.around_message_id}`);
         const i = path.findIndex((m) => m.id === a.around_message_id);

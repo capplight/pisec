@@ -60,6 +60,7 @@ describe("QA-11: client errors are 400, not 500", () => {
     ["limit=abc in /api/conversations", "/api/conversations?limit=abc", undefined],
     ["offset=-1 in /api/conversations", "/api/conversations?offset=-1", undefined],
     ["limit=abc in /api/search", "/api/search?q=x&limit=abc", undefined],
+    ["from=bad-date in /api/search", "/api/search?q=x&from=bad-date", undefined],
     ["broken X-Filename", "/api/import", { method: "POST", body: "PK", headers: { "x-filename": "%E0%A4%A" } }],
   ];
   for (const [name, path, init] of cases) {
