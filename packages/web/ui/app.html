@@ -87,6 +87,8 @@
 <script>
 "use strict";
 const TOKEN = document.querySelector('meta[name="pisec-token"]').content;
+// The token is in the page and in the cookie: remove ?t=… from the address bar and the history.
+if (location.search) history.replaceState(null, "", location.pathname + location.hash);
 const I18N = {
   en: {
     search: "Search all your AI chats…", filters: "Filters", import: "Import export", allSources: "All sources", from: "From", to: "To",
@@ -107,7 +109,7 @@ const I18N = {
     connectTitle: "Use your archive from Claude (MCP)", connectDesktop: "Connect to Claude Desktop", connectCode: "Claude Code: run this command",
     connected: (f) => `Done: ${f} updated (a backup was made). Restart Claude Desktop.`, copy: "Copy",
     connectNote: "Claude will search the archive on your computer; personal data (emails, phones, cards, keys) is masked by default.",
-    stats: (c, m) => `${c} conversations · ${m} messages`, messages: "messages", error: "Error", untitled: "(untitled)", branches: "branches",
+    stats: (c, m) => `${c} conversations · ${m} messages`, messages: "messages", error: "Error", stale: "This tab belongs to an earlier run of pisec serve. Open the new link it printed.", untitled: "(untitled)", branches: "branches",
   },
   ru: {
     search: "Поиск по всем чатам с ИИ…", filters: "Фильтры", import: "Импорт экспорта", allSources: "Все источники", from: "С", to: "По",
@@ -128,7 +130,7 @@ const I18N = {
     connectTitle: "Архив в Claude (MCP)", connectDesktop: "Подключить к Claude Desktop", connectCode: "Claude Code: выполните команду",
     connected: (f) => `Готово: обновлён ${f} (сделана резервная копия). Перезапустите Claude Desktop.`, copy: "Копировать",
     connectNote: "Claude будет искать в архиве на вашем компьютере; личные данные (почта, телефоны, карты, ключи) по умолчанию скрываются.",
-    stats: (c, m) => `Разговоров: ${c} · сообщений: ${m}`, messages: "сообщ.", error: "Ошибка", untitled: "(без названия)", branches: "ветки",
+    stats: (c, m) => `Разговоров: ${c} · сообщений: ${m}`, messages: "сообщ.", error: "Ошибка", stale: "Эта вкладка от прошлого запуска pisec serve. Откройте новую ссылку, которую он напечатал.", untitled: "(без названия)", branches: "ветки",
   },
 };
 let lang = localStorage.getItem("pisec-lang") || ((navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en");
@@ -141,6 +143,7 @@ const fmtTime = (iso) => iso ? new Date(iso).toLocaleString(lang === "ru" ? "ru-
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { "X-Pisec-Token": TOKEN, ...(opts.headers || {}) } });
+  if (r.status === 401) throw new Error(T("stale"));
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) throw new Error((data && data.error) || r.statusText);
