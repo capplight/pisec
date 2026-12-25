@@ -87,3 +87,19 @@ export function redact(text: string): RedactResult {
 export function makePiiTransform(mode: PiiMode): (s: string) => string {
   return mode === "off" ? (s) => s : (s) => redact(s).text;
 }
+
+const MASK_LABELS = ["[email]", "[phone]", "[card]", "[api-key]", "[secret]"];
+
+/**
+ * Cuts already-masked text to at most `n` characters. If the cut falls inside a mask label
+ * ("[ema"), it backs off to the start of that label. Always mask the full text first and
+ * cut afterwards: cutting first can leave half of a value that the filter no longer recognises.
+ */
+export function cutMasked(s: string, n: number): string {
+  if (s.length <= n) return s;
+  const open = s.lastIndexOf("[", n - 1);
+  if (open >= 0 && n - open < 9) {
+    for (const l of MASK_LABELS) if (s.startsWith(l, open) && open + l.length > n) return s.slice(0, open);
+  }
+  return s.slice(0, n);
+}

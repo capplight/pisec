@@ -1,6 +1,6 @@
 /** Markdown rendering of conversations: export and "copy context" packs. */
 import { activeBranch, type OcaConversation, type OcaMessage, type OcaPart } from "./oca.ts";
-import { redact, type PiiKind, type PiiMode } from "./pii.ts";
+import { cutMasked, redact, type PiiKind, type PiiMode } from "./pii.ts";
 import { PISEC_VERSION } from "./version.ts";
 
 export const SOURCE_NAMES: Record<string, string> = {
@@ -133,7 +133,7 @@ export function contextPack(items: ContextItem[], o: RenderOptions & { topic?: s
     })].join("\n\n");
     if (size + block.length > max) {
       const room = max - size;
-      if (room > 200) out.push(block.slice(0, room) + "…");
+      if (room > 200) out.push(cutMasked(block, room) + "…");
       truncated = true;
       break;
     }

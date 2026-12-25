@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Archive } from "../core/src/archive.ts";
 import { activeBranch, type OcaConversation, type OcaMessage } from "../core/src/oca.ts";
-import { makePiiTransform, resolvePiiMode, type PiiMode } from "../core/src/pii.ts";
+import { cutMasked, makePiiTransform, resolvePiiMode, type PiiMode } from "../core/src/pii.ts";
 import { fmtDate, renderMarkdown, renderPart, sourceName } from "../core/src/render.ts";
 import { resolveConversationId } from "../core/src/resolve.ts";
 import { markSnippet, search } from "../core/src/search.ts";
@@ -189,10 +189,13 @@ export class McpServer {
       }
       case "get_conversation": {
         const c = this.load(a.id);
-        const md = renderMarkdown(c, { branches: a.branch === "all" ? "all" : "active", attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) });
         const max = charsForTokens(intArg(a, "max_tokens", 4000, 200, 50000));
+        // QA2-1: mask the whole conversation first, then cut. Cutting first can leave half of a
+        // value at the boundary that the filter no longer recognises.
+        const md = this.transform(renderMarkdown(c, { branches: a.branch === "all" ? "all" : "active", attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) }));
         if (md.length <= max) return md;
-        return md.slice(0, max) + `\n\n[truncated: ${md.length - max} more characters. Use get_messages with a message id to read a specific part.]`;
+        const cut = cutMasked(md, max);
+        return cut + `\n\n[truncated: ${md.length - cut.length} more characters. Use get_messages with a message id to read a specific part.]`;
       }
       case "get_messages": {
         const c = this.load(a.id);
