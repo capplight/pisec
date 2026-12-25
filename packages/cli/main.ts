@@ -3,7 +3,7 @@
  * pisec — command line entry point (also the entry of the single-file binary).
  *   pisec import <zip>...    pisec search <query>    pisec serve    pisec mcp    pisec export <id>
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Archive } from "../core/src/archive.ts";
 import { importDemo } from "../core/src/demo.ts";
@@ -119,19 +119,33 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
   switch (cmd) {
     case "import": {
       if (!rest.length) { io.err("usage: pisec import <export.zip>..."); return 2; }
-      const a = create();
+      // QA2-5: the archive is created only when a file could be read, and removed again if this
+      // command created it and nothing was imported (a typo in the file name leaves no trace).
+      const hadDir = existsSync(dataDir);
+      const hadArchive = exists();
+      let a: Archive | null = null;
       let failed = 0;
+      let imported = 0;
       try {
         for (const file of rest) {
           let bytes: Uint8Array;
           try { bytes = readFileSync(file); } catch (e) { io.err(`✗ ${file}: ${(e as Error).message}`); failed++; continue; }
+          a ??= create();
           const t0 = performance.now();
           const s = importZip(a, bytes, { filename: basename(file) });
           printSummary(io, s);
-          if (s.ok) io.out(`  took ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+          if (s.ok) { imported++; io.out(`  took ${((performance.now() - t0) / 1000).toFixed(1)} s`); }
           else failed++;
         }
-      } finally { a.close(); }
+      } finally {
+        a?.close();
+        if (a && !hadArchive && !imported) {
+          try {
+            if (!hadDir) rmSync(dataDir, { recursive: true, force: true });
+            else for (const f of ["archive.db", "archive.db-wal", "archive.db-shm"]) rmSync(join(dataDir, f), { force: true });
+          } catch { /* best effort: the archive is empty anyway */ }
+        }
+      }
       return failed ? 1 : 0;
     }
     case "search": {
@@ -175,7 +189,7 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
       try {
         const id = resolveConversationId(a, ref);
         const c = id ? a.getConversation(id) : null;
-        if (!c) { io.err(`conversation not found (or ambiguous): ${ref}`); return 1; }
+        if (!c) { io.err(`✗ conversation not found (or ambiguous): ${ref}`); return 1; }
         const text = format === "json"
           ? JSON.stringify(c) + "\n"
           : renderMarkdown(c, { branches, lang, attachmentAvailable: (r) => !!(r && a.blobPath(r)) });
@@ -200,6 +214,7 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "demo": {
+      if (args.flags.remove && !exists()) { io.out("removed 0 demo conversations"); return 0; } // QA2-5: nothing to remove, create nothing
       const a = create();
       try {
         if (args.flags.remove) { io.out(`removed ${a.deleteDemo()} demo conversations`); return 0; }
