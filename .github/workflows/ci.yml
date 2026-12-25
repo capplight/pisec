@@ -46,6 +46,19 @@ jobs:
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_conversations","arguments":{"query":"Кисловодск"}}}' \
             | $BIN mcp --data "$DATA" | tee mcp.txt
           grep -q "2026-05-01" mcp.txt
+      - name: OS-level network check (Linux: strace + network namespace)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y strace > /dev/null
+          DATA="$RUNNER_TEMP/pisec-strace"
+          strace -f -qq -e trace=connect -o s1.txt ./dist/pisec demo --data "$DATA"
+          strace -f -qq -e trace=connect -o s2.txt ./dist/pisec search "Кисловодск" --data "$DATA"
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_conversations","arguments":{"query":"борщ"}}}' \
+            | strace -f -qq -e trace=connect -o s3.txt ./dist/pisec mcp --data "$DATA" > /dev/null
+          cat s1.txt s2.txt s3.txt
+          if grep -E 'AF_INET6?' s1.txt s2.txt s3.txt | grep -vE '127\.0\.0\.1|::1'; then echo "unexpected outgoing connection"; exit 1; fi
+          sudo unshare --net -- ./dist/pisec search "борщ" --data "$DATA" | tee offline.txt
+          grep -qE "ChatGPT|Claude" offline.txt
       - name: Benchmark (small, informational)
         run: bun scripts/bench.ts --conversations 1000 --messages 40
       - uses: actions/upload-artifact@v4
