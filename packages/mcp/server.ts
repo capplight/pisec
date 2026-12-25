@@ -114,21 +114,44 @@ function daysAgo(iso: string | null): string {
 }
 
 export class McpServer {
-  readonly archive: Archive;
-  readonly piiMode: PiiMode;
-  readonly archiveMissing: boolean;
+  private _archive: Archive;
+  private _missing: boolean;
+  piiMode: PiiMode;
   private transform: (s: string) => string;
 
-  constructor(o: McpOptions) {
+  constructor(private readonly o: McpOptions) {
     // A missing archive is not created: Claude gets "the archive is empty" until the first import.
-    this.archiveMissing = !existsSync(join(o.dataDir, "archive.db"));
-    this.archive = new Archive(o.dataDir, { memory: this.archiveMissing });
-    this.piiMode = resolvePiiMode(o.pii, this.archive.getSetting("pii_mcp"));
+    // QA2-4: every call checks again, so an archive created later (pisec import, the web
+    // interface) is picked up without restarting Claude.
+    this._missing = !existsSync(join(o.dataDir, "archive.db"));
+    this._archive = new Archive(o.dataDir, { memory: this._missing });
+    this.piiMode = resolvePiiMode(o.pii, this._archive.getSetting("pii_mcp"));
     this.transform = makePiiTransform(this.piiMode);
   }
 
+  get archive(): Archive { return this._archive; }
+  get archiveMissing(): boolean { this.refresh(); return this._missing; }
+
+  /** Switches from the empty in-memory archive to the real one once it exists, and re-reads the PII setting. */
+  private refresh() {
+    if (this._missing && existsSync(join(this.o.dataDir, "archive.db"))) {
+      try {
+        const real = new Archive(this.o.dataDir);
+        this._archive.close();
+        this._archive = real;
+        this._missing = false;
+      } catch { /* being created by another process right now: try again on the next call */ }
+    }
+    // The setting can be changed in the web interface while Claude keeps this server running.
+    const mode = resolvePiiMode(this.o.pii, this._archive.getSetting("pii_mcp"));
+    if (mode !== this.piiMode) {
+      this.piiMode = mode;
+      this.transform = makePiiTransform(mode);
+    }
+  }
+
   close() {
-    this.archive.close();
+    this._archive.close();
   }
 
   /** Handles one JSON-RPC message; returns the response, or null for notifications. */
@@ -175,6 +198,7 @@ export class McpServer {
   }
 
   callTool(name: string, a: Json): string {
+    this.refresh();
     switch (name) {
       case "search_conversations": {
         if (typeof a.query !== "string" || !a.query.trim()) throw new Error("query is required");

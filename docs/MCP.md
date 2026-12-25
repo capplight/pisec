@@ -34,6 +34,8 @@ Restart Claude Desktop and ask: *"What did I discuss with ChatGPT about my vacat
 
 The web interface has the same button ("Connect to Claude Desktop").
 
+The MCP server does not create an archive. If you connect Claude before the first import, it answers "the archive is empty"; after you import (CLI or web interface) the running server picks the archive up on the next call, no restart needed. A change of the `pii_mcp` setting also applies from the next call.
+
 ## Claude Code
 ```
 pisec connect claude-code
