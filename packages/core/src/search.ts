@@ -210,19 +210,22 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
     else g.n++;
   }
 
+  // Filters for title matches: the conversation must overlap the period. Used by every title query below.
+  const tw: string[] = [];
+  const titleFilterArgs: (string | number)[] = [];
+  if (opts.source) { tw.push("c.source = ?"); titleFilterArgs.push(opts.source); }
+  if (opts.from) { tw.push("coalesce(c.updated_at, c.created_at) >= ?"); titleFilterArgs.push(opts.from); }
+  if (opts.to) { tw.push("coalesce(c.created_at, c.updated_at) <= ?"); titleFilterArgs.push(endOfDay(opts.to)); }
+  const titleWhere = tw.length ? "AND " + tw.join(" AND ") : "";
+
   // Title matches (not for role-restricted searches)
   if (!opts.role) {
-    const tw: string[] = [];
-    const targs: (string | number)[] = [pq.fts];
-    if (opts.source) { tw.push("c.source = ?"); targs.push(opts.source); }
-    if (opts.from) { tw.push("coalesce(c.updated_at, c.created_at) >= ?"); targs.push(opts.from); }
-    if (opts.to) { tw.push("coalesce(c.created_at, c.updated_at) <= ?"); targs.push(endOfDay(opts.to)); }
     const trows = db
       .query(
         `SELECT t.conv_id, bm25(titles_fts) AS score FROM titles_fts t JOIN conversations c ON c.id = t.conv_id
-         WHERE titles_fts MATCH ? ${tw.length ? "AND " + tw.join(" AND ") : ""} ORDER BY score LIMIT ${scan}`,
+         WHERE titles_fts MATCH ? ${titleWhere} ORDER BY score LIMIT ${scan}`,
       )
-      .all(...targs) as { conv_id: string; score: number }[];
+      .all(pq.fts, ...titleFilterArgs) as { conv_id: string; score: number }[];
     for (const t of trows) {
       const g = byConv.get(t.conv_id);
       if (g) { g.title = true; g.titleScore = t.score; }
@@ -248,7 +251,9 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
         if (!b || r.score < b.score) best.set(r.conv_id, { rowid: r.rowid, score: r.score });
       }
       if (!opts.role) {
-        const trows = db.query(`SELECT conv_id FROM titles_fts WHERE titles_fts MATCH ? LIMIT ${CONV_AND_CAP}`).all(term) as { conv_id: string }[];
+        const trows = db
+          .query(`SELECT t.conv_id FROM titles_fts t JOIN conversations c ON c.id = t.conv_id WHERE titles_fts MATCH ? ${titleWhere} LIMIT ${CONV_AND_CAP}`)
+          .all(term, ...titleFilterArgs) as { conv_id: string }[];
         for (const t of trows) if (!best.has(t.conv_id)) best.set(t.conv_id, { rowid: null, score: -1 });
       }
       perTerm.push(best);
