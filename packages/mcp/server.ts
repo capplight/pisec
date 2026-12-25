@@ -196,8 +196,8 @@ export class McpServer {
           const args = (msg.params?.arguments ?? {}) as Json;
           if (!TOOLS.some((t) => t.name === name)) return fail(-32602, `Unknown tool: ${name}`);
           try {
-            const text = this.callTool(name, args);
-            return reply({ content: [{ type: "text", text: this.transform(text) }], isError: false });
+            const r = this.run(name, args);
+            return reply({ content: [{ type: "text", text: r.masked ? r.text : this.transform(r.text) }], isError: false });
           } catch (e) {
             return reply({ content: [{ type: "text", text: `Error: ${(e as Error).message}` }], isError: true });
           }
@@ -210,9 +210,35 @@ export class McpServer {
     }
   }
 
+  /** The tool's text before the response-wide PII pass (get_conversation masks its own text). */
   callTool(name: string, a: Json): string {
+    return this.run(name, a).text;
+  }
+
+  /** `masked`: the text is final and must not be masked again (QA3-4). */
+  private run(name: string, a: Json): { text: string; masked: boolean } {
     this.refresh();
     if (this._damaged) throw new Error(this._damaged);
+    if (name === "get_conversation") return { text: this.getConversation(a), masked: true };
+    return { text: this.callOther(name, a), masked: false };
+  }
+
+  /**
+   * QA2-1: mask the whole conversation first, then cut: cutting first can leave half of a value at
+   * the boundary that the filter no longer recognises. QA3-4: the cut part is masked once more on
+   * its own, and the truncation note is added afterwards, so the note is never taken for a value
+   * (a cut right after "password=" used to turn "[truncated: …" into "[secret]").
+   */
+  private getConversation(a: Json): string {
+    const c = this.load(a.id);
+    const max = charsForTokens(intArg(a, "max_tokens", 4000, 200, 50000));
+    const md = this.transform(renderMarkdown(c, { branches: a.branch === "all" ? "all" : "active", attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) }));
+    if (md.length <= max) return md;
+    const cut = cutMasked(md, max);
+    return this.transform(cut) + `\n\n[truncated: ${md.length - cut.length} more characters. Use get_messages with a message id to read a specific part.]`;
+  }
+
+  private callOther(name: string, a: Json): string {
     switch (name) {
       case "search_conversations": {
         if (typeof a.query !== "string" || !a.query.trim()) throw new Error("query is required");
@@ -224,16 +250,6 @@ export class McpServer {
           `   ${markSnippet(h.snippet)}\n` +
           `   id: ${h.conversation_id}${h.message_id ? ` · message_id: ${h.message_id}` : ""}${h.url ? ` · ${h.url}` : ""}`);
         return `Found ${r.total} conversation(s) for "${a.query}" (showing ${r.hits.length}):\n\n${lines.join("\n\n")}`;
-      }
-      case "get_conversation": {
-        const c = this.load(a.id);
-        const max = charsForTokens(intArg(a, "max_tokens", 4000, 200, 50000));
-        // QA2-1: mask the whole conversation first, then cut. Cutting first can leave half of a
-        // value at the boundary that the filter no longer recognises.
-        const md = this.transform(renderMarkdown(c, { branches: a.branch === "all" ? "all" : "active", attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) }));
-        if (md.length <= max) return md;
-        const cut = cutMasked(md, max);
-        return cut + `\n\n[truncated: ${md.length - cut.length} more characters. Use get_messages with a message id to read a specific part.]`;
       }
       case "get_messages": {
         const c = this.load(a.id);
