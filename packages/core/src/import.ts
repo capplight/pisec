@@ -77,9 +77,11 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
     blobs: archive,
     warn: (m: string) => { if (summary.warnings.length < 1000) summary.warnings.push(m); },
   };
+  let messagesRead = 0;
   const run = db.transaction(() => {
     for (const conv of importer.parse(zip, ctx)) {
       const r = archive.upsertConversation(conv, importId, opts.demo);
+      messagesRead += conv.messages.length;
       summary.conversations++;
       if (r.isNew) summary.newConversations++;
       else if (r.newMessages > 0) summary.updatedConversations++;
@@ -90,6 +92,10 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
       throw new NothingImported(why
         ? `no conversations could be read from this export: ${why}`
         : "no conversations in this export: nothing to import");
+    }
+    if (messagesRead === 0) {
+      // QA2-6: every conversation is empty; most likely a damaged export or an unknown layout
+      throw new NothingImported(`no messages could be read from this export: all ${summary.conversations} conversations are empty (the export may be damaged or in a format Pisec does not know yet)`);
     }
     db.query("UPDATE imports SET conversations = ?, new_conversations = ?, new_messages = ?, warnings = ? WHERE id = ?").run(
       summary.conversations, summary.newConversations, summary.newMessages, summary.warnings.length ? JSON.stringify(summary.warnings.slice(0, 200)) : null, importId,
