@@ -7,7 +7,11 @@ MCP (Claude Desktop, Claude Code) or a "copy context" button.
 
 Русская версия: [README.ru.md](README.ru.md)
 
-**Status: v0.1.0, MVP (stage 1).** Works end to end on fictional data; see
+[![ci](https://github.com/capplight/pisec/actions/workflows/ci.yml/badge.svg)](https://github.com/capplight/pisec/actions/workflows/ci.yml)
+
+**Status: v0.1.0, MVP (stage 1) is complete.** Import (ChatGPT, Claude), search, web UI, MCP,
+PII filter and CLI work end to end and are covered by 177 tests on Windows, macOS and Linux.
+Not yet tried on real vendor exports — formats follow public descriptions. See
 [docs/ЧТО-НЕ-ГОТОВО.md](docs/ЧТО-НЕ-ГОТОВО.md) for what is missing and
 [docs/БЕНЧМАРК.md](docs/БЕНЧМАРК.md) for measured numbers.
 
