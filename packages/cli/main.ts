@@ -28,7 +28,8 @@ const defaultIo: Io = {
 const HELP = `Pisec ${PISEC_VERSION} — local archive of your AI chats
 
 Usage:
-  pisec import <export.zip>...     Import ChatGPT / Claude data exports
+  pisec import <export.zip>... [--no-raw]  Import ChatGPT / Claude data exports
+                                   (--no-raw: do not keep a copy of the zip in raw/)
   pisec search <query> [options]   Search (--source chatgpt|claude, --from YYYY-MM-DD, --to YYYY-MM-DD,
                                    --role user|assistant, --limit N, --json)
   pisec list [--source X]          Recent conversations
@@ -39,6 +40,7 @@ Usage:
   pisec mcp [--pii mask|off]       MCP server over stdio (for Claude Desktop / Claude Code)
   pisec connect claude-desktop|claude-code [--print]   Connect the MCP server to a client
   pisec settings [pii_context|pii_mcp mask|off]       Show or change the personal-data filter
+  pisec settings keep_raw on|off   Keep copies of imported zips in raw/ (default on)
   pisec version | --version | -v
 
 Common options:
@@ -72,7 +74,7 @@ function removeNewArchive(dataDir: string, hadDir: boolean) {
   } catch { /* ignore */ }
 }
 
-const BOOLEAN_FLAGS = ["json", "no-open", "remove", "help", "print", "version", "debug"];
+const BOOLEAN_FLAGS = ["json", "no-open", "remove", "help", "print", "version", "debug", "no-raw"];
 const VALUE_FLAGS = ["data", "source", "from", "to", "role", "limit", "format", "branches", "lang", "out", "port", "pii", "config"];
 
 /** An expected failure (missing archive, unwritable file...): one line, exit code 1. */
@@ -143,7 +145,7 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
           try { bytes = readFileSync(file); } catch (e) { io.err(`✗ ${file}: ${(e as Error).message}`); failed++; continue; }
           a ??= create();
           const t0 = performance.now();
-          const s = importZip(a, bytes, { filename: basename(file) });
+          const s = importZip(a, bytes, { filename: basename(file), ...(args.flags["no-raw"] ? { keepRaw: false } : {}) });
           printSummary(io, s);
           if (s.ok) { imported++; io.out(`  took ${((performance.now() - t0) / 1000).toFixed(1)} s`); }
           else failed++;
@@ -211,11 +213,14 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
     case "stats": {
       const a = open();
       try {
-        const s = a.stats();
+        const s = { ...a.stats(), storage: a.storage() };
         if (args.flags.json) { io.out(JSON.stringify(s, null, 2)); return 0; }
         io.out(`Archive: ${dataDir}`);
         io.out(`${s.conversations} conversations, ${s.messages} messages${s.demo_conversations ? ` (${s.demo_conversations} demo)` : ""}`);
         for (const x of s.sources) io.out(`  ${sourceName(x.source)}: ${x.conversations} conversations, ${x.messages} messages, latest ${fmtDate(x.latest_message_at, false)}, imported ${fmtDate(x.last_import_at, false)}`);
+        const st = s.storage;
+        io.out(`Disk: database: ${fmtBytes(st.db_bytes)} · attachments (blobs/): ${fmtBytes(st.blobs_bytes)} · raw/ (original zips): ${st.raw_files} file(s), ${fmtBytes(st.raw_bytes)}`);
+        io.out(`keep_raw = ${st.keep_raw ? "on" : "off"}  (copies of imported zips; turn off with "pisec settings keep_raw off" or "pisec import --no-raw"; existing copies are never deleted automatically)`);
       } finally { a.close(); }
       return 0;
     }
@@ -260,10 +265,12 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
       try {
         const [key, value] = rest;
         if (key) {
-          if (!["pii_context", "pii_mcp"].includes(key) || !["mask", "off"].includes(value ?? "")) { io.err("usage: pisec settings pii_context|pii_mcp mask|off"); return 2; }
+          const ok = key === "keep_raw" ? ["on", "off"].includes(value ?? "") : ["pii_context", "pii_mcp"].includes(key) && ["mask", "off"].includes(value ?? "");
+          if (!ok) { io.err("usage: pisec settings pii_context|pii_mcp mask|off  |  pisec settings keep_raw on|off"); return 2; }
           a.setSetting(key, value);
         }
         for (const k of ["pii_context", "pii_mcp"]) io.out(`${k} = ${a.getSetting(k) === "off" ? "off" : "mask"}`);
+        io.out(`keep_raw = ${a.keepRaw() ? "on" : "off"}`);
       } finally { a.close(); }
       return 0;
     }
@@ -276,6 +283,13 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
       io.out(HELP);
       return 2;
   }
+}
+
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
 /** Opens the default browser (a local process, not a network request). */

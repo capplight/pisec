@@ -49,13 +49,18 @@ pisec serve [--port N] [--no-open]
 pisec mcp                                            # MCP server over stdio
 pisec connect claude-desktop | claude-code           # register the MCP server
 pisec settings pii_mcp mask|off                      # personal-data filter
+pisec settings keep_raw on|off                     # keep copies of imported zips in raw/
 ```
 Search syntax: words are ANDed (inside one conversation), `"exact phrase"`, `-exclude`, `prefix*`.
 "борщ" finds "борща" and "борщом", "running" finds "runs".
 
 The archive lives in `%LOCALAPPDATA%\Pisec` (Windows), `~/Library/Application Support/Pisec`
 (macOS) or `$XDG_DATA_HOME/pisec` (Linux). Override with `--data <dir>` or `PISEC_HOME`.
-Original zips are kept in `raw/` so they can be re-parsed later.
+Original zips are kept in `raw/` so they can be re-parsed later by a better importer. This roughly
+doubles the disk space: on a real 133 MB ChatGPT export (Dec 2026) the archive took raw/ 128 MB,
+attachments (`blobs/`) 87 MB and the database 9 MB. `pisec stats` shows these sizes. To skip the copy,
+use `pisec import --no-raw <zip>` once, or `pisec settings keep_raw off` for all imports (default: on).
+Pisec never deletes existing copies by itself; you may delete the `raw/` folder by hand.
 
 ## Use it from Claude (MCP)
 

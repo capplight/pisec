@@ -6,7 +6,7 @@
  *   <dir>/blobs/ab/<sha256>  attachments
  */
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { messageText, OCA_VERSION, type OcaAttachment, type OcaConversation, type OcaMessage, type OcaPart } from "./oca.ts";
 import { sha256Hex, type BlobSink } from "./importer.ts";
@@ -259,6 +259,23 @@ export class Archive implements BlobSink {
     const total = this.db.query("SELECT count(*) AS conversations, coalesce(sum(message_count),0) AS messages FROM conversations").get() as { conversations: number; messages: number };
     const demo = (this.db.query("SELECT count(*) AS n FROM conversations WHERE is_demo = 1").get() as { n: number }).n;
     return { ...total, demo_conversations: demo, sources: bySource };
+  }
+
+  /** Whether imports keep a copy of the original zip in raw/ (default on; `settings keep_raw off`). */
+  keepRaw(): boolean {
+    return this.getSetting("keep_raw") !== "off";
+  }
+
+  /** Disk usage: database files, attachments (blobs/) and original zips (raw/). */
+  storage() {
+    const size = (f: string) => { try { return statSync(f).size; } catch { return 0; } };
+    const db_bytes = ["archive.db", "archive.db-wal", "archive.db-shm"].reduce((n, f) => n + size(join(this.dir, f)), 0);
+    const blobs_bytes = (this.db.query("SELECT coalesce(sum(size), 0) AS n FROM blobs").get() as { n: number }).n;
+    let raw_files = 0, raw_bytes = 0;
+    try {
+      for (const f of readdirSync(join(this.dir, "raw"))) { raw_files++; raw_bytes += size(join(this.dir, "raw", f)); }
+    } catch { /* no raw/ yet */ }
+    return { db_bytes, blobs_bytes, raw_files, raw_bytes, keep_raw: this.keepRaw() };
   }
 
   deleteDemo(): number {

@@ -108,8 +108,8 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
     summary.error = e instanceof NothingImported ? e.message : `import failed: ${(e as Error).message}`;
     return summary;
   }
-  // The original zip is kept only for exports that were really imported.
-  if (opts.keepRaw !== false && !opts.demo) {
+  // The original zip is kept only for exports that were really imported (RX-3: --no-raw / keep_raw off skip it).
+  if ((opts.keepRaw ?? archive.keepRaw()) && !opts.demo) {
     try { archive.saveRaw(bytes, sha); } catch (e) { summary.warnings.push(`the original zip was not saved to raw/: ${(e as Error).message}`); }
   }
   summary.ok = true;
