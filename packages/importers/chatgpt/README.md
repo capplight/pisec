@@ -24,7 +24,7 @@ fixtures in `fixtures/generator/chatgpt.ts` are invented.
 | `content_type` | OCA part |
 |---|---|
 | `text` | `text` |
-| `multimodal_text` | `text` + `attachment` / `image_generated` (`image_asset_pointer`), `audio` (`audio_transcription`) |
+| `multimodal_text` | `text` + `attachment` / `image_generated` (`image_asset_pointer`), `audio` (`audio_transcription`), `attachment` with `audio/*` mime (`audio_asset_pointer`), voice mode `real_time_user_audio_video_asset_pointer` → `attachment` for its audio, video container and frames (an empty `audio` part when it has no pointer) |
 | `code` | `code`, or `tool_call` when `recipient` is not `all` |
 | `execution_output` | `tool_result` |
 | `thoughts`, `reasoning_recap` | `thinking` |

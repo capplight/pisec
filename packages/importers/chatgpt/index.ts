@@ -36,6 +36,11 @@ function mimeFromName(name: string): string | null {
   return ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", pdf: "application/pdf", txt: "text/plain", csv: "text/csv", wav: "audio/wav", mp3: "audio/mpeg" } as Record<string, string>)[ext] ?? null;
 }
 
+function mediaMime(kind: "audio" | "video" | "image", format: string): string | null {
+  const known: Record<string, string> = { wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg", opus: "audio/ogg", webm: `${kind === "audio" ? "audio" : "video"}/webm`, mp4: kind === "audio" ? "audio/mp4" : "video/mp4", m4a: "audio/mp4", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
+  return known[format] ?? (/^[a-z0-9.+-]+$/.test(format) ? `${kind}/${format}` : null);
+}
+
 export const chatgptImporter: Importer = {
   source: "chatgpt",
   version: CHATGPT_IMPORTER_VERSION,
@@ -193,14 +198,24 @@ function convertContent(m: Json, attachments: Record<string, OcaAttachment>, res
   const out: OcaPart[] = [];
   const metaAtts: Json[] = Array.isArray(meta.attachments) ? meta.attachments : [];
   const usedIds = new Set<string>();
-  const addFile = (fileId: string, generated: boolean, prompt?: string | null) => {
+  const addFile = (fileId: string, generated: boolean, prompt?: string | null, hint: { mime?: string | null; size?: number } = {}) => {
     usedIds.add(fileId);
     const ma = metaAtts.find((a) => a?.id === fileId) ?? {};
-    const r = resolve(fileId, { name: ma.name, mime: ma.mime_type, size: ma.size });
+    const r = resolve(fileId, { name: ma.name, mime: ma.mime_type ?? hint.mime ?? undefined, size: ma.size ?? hint.size });
     attachments[r.ref] = r.att;
     out.push(generated ? { type: "image_generated", ref: r.ref, prompt: prompt ?? null } : { type: "attachment", ref: r.ref, name: r.att.name ?? null, mime: r.att.mime ?? null });
   };
   const textOf = (v: unknown) => (typeof v === "string" ? v : "");
+  /** An audio / video / frame pointer (object with `asset_pointer`, or the pointer string): 1 if added. */
+  const addMedia = (ptr: unknown, kind: "audio" | "video" | "image"): number => {
+    const obj = ptr && typeof ptr === "object" ? (ptr as Json) : null;
+    const id = pointerId(obj ? obj.asset_pointer : ptr);
+    if (!id) return 0;
+    const fmt = typeof obj?.format === "string" ? obj.format.toLowerCase() : "";
+    const mime = fmt ? mediaMime(kind, fmt) : null;
+    addFile(id, false, null, { mime, size: typeof obj?.size_bytes === "number" ? obj.size_bytes : undefined });
+    return 1;
+  };
 
   switch (c.content_type) {
     case "text":
@@ -208,6 +223,13 @@ function convertContent(m: Json, attachments: Record<string, OcaAttachment>, res
       for (const p of Array.isArray(c.parts) ? c.parts : []) {
         if (typeof p === "string") {
           if (p.length) out.push({ type: "text", text: p });
+        } else if (p && typeof p === "object" && p.content_type === "audio_asset_pointer") {
+          if (!addMedia(p, "audio")) out.push({ type: "audio", ref: null, transcript: "" });
+        } else if (p && typeof p === "object" && p.content_type === "real_time_user_audio_video_asset_pointer") {
+          // voice mode: the recorded audio, an optional video container and camera frames
+          let n = addMedia(p.audio_asset_pointer, "audio") + addMedia(p.video_container_asset_pointer, "video");
+          for (const f of Array.isArray(p.frames_asset_pointers) ? p.frames_asset_pointers : []) n += addMedia(f, "image");
+          if (!n) out.push({ type: "audio", ref: null, transcript: "" });
         } else if (p && typeof p === "object" && (p.content_type === "image_asset_pointer" || p.asset_pointer)) {
           const id = pointerId(p.asset_pointer);
           if (id) addFile(id, Boolean(p.metadata?.dalle) || role === "tool", p.metadata?.dalle?.prompt ?? null);
