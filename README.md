@@ -34,6 +34,11 @@ It has passed 3 rounds of independent QA ([docs/QA-1.md](docs/QA-1.md), [QA-2](d
 3. Get your exports:
    - **ChatGPT:** Settings → Data controls → Export data. The email link lives 24 hours.
    - **Claude:** Settings → Privacy → Export data (web or desktop app). Uploaded files are not included by Claude.
+     Since late 2026 Claude sends a small `manifest-….json` that only *lists* the files: download the
+     zips it lists (`conversations-000.zip`, `projects-000.zip`, …) from the export e-mail or page, put
+     them in one folder with the manifest and run `pisec import <folder>`. Pisec never opens the links
+     itself. Account data (`light_metadata-*.zip`: logins, payments) is never imported or stored;
+     projects, memory, artifacts and usage statistics are skipped for now.
 
 Unsigned binaries: Windows SmartScreen may warn ("More info → Run anyway"); on macOS use
 right-click → Open. Code signing is planned.
@@ -42,6 +47,7 @@ right-click → Open. Code signing is planned.
 
 ```
 pisec import chatgpt-export.zip claude-export.zip   # import (re-import adds only what is new)
+pisec import ~/Downloads/claude-export/              # a folder: every zip in it (and a Claude manifest)
 pisec search "отпуск в мае" --source chatgpt --from 2026-01-01
 pisec export <id> --format md --branches all --out chat.md
 pisec stats | pisec list | pisec demo [--remove]

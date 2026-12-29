@@ -33,6 +33,11 @@ English: [README.md](README.md)
 3. Как выгрузить свои чаты:
    - **ChatGPT:** Настройки → Data controls → Export data. Ссылка в письме живёт 24 часа.
    - **Claude:** Настройки → Privacy → Export data (сайт или приложение для компьютера). Загруженные файлы Claude не отдаёт.
+     С конца 2026 года Claude присылает маленький `manifest-….json`, в котором только *список* файлов:
+     скачайте перечисленные zip (`conversations-000.zip`, `projects-000.zip`, …) из письма или со
+     страницы экспорта, положите в одну папку с манифестом и выполните `pisec import <папка>`. Сам Pisec
+     по ссылкам не ходит. Служебные данные аккаунта (`light_metadata-*.zip`: входы, платежи) никогда не
+     импортируются и не сохраняются; проекты, память, артефакты и статистика пока пропускаются.
 
 Программа пока без цифровой подписи: Windows SmartScreen может предупредить
 («Подробнее → Выполнить в любом случае»), на macOS — правый клик → «Открыть». Подпись запланирована.
@@ -41,6 +46,7 @@ English: [README.md](README.md)
 
 ```
 pisec import chatgpt-export.zip claude-export.zip   # импорт (повторный добавляет только новое)
+pisec import ~/Downloads/claude-export/              # папка: все zip в ней (и манифест Claude)
 pisec search "отпуск в мае" --source chatgpt --from 2026-01-01
 pisec export <id> --format md --branches all --lang ru --out chat.md
 pisec stats | pisec list | pisec demo [--remove]

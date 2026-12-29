@@ -74,6 +74,16 @@ mcp.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_c
 mcp.close();
 
 const quiet = { out: () => {}, err: () => {} };
+// RX-5: a Claude export manifest (with download links) and the split zips: never fetched
+const { buildClaudeSplitExport } = await import("../fixtures/generator/claude-split.ts");
+const { writeFileSync, mkdirSync } = await import("node:fs");
+const split = buildClaudeSplitExport();
+const splitDir = join(dir, "split"), lonely = join(dir, "lonely");
+mkdirSync(splitDir); mkdirSync(lonely);
+for (const [n, b] of Object.entries(split.files)) writeFileSync(join(splitDir, n), b);
+writeFileSync(join(lonely, split.manifestName), split.files[split.manifestName]);
+await runCli(["import", join(lonely, split.manifestName), "--data", dir], quiet);
+await runCli(["import", splitDir, "--data", dir], quiet);
 for (const argv of [["stats"], ["search", "отпуск"], ["export", conv.id], ["list"], ["connect", "claude-desktop", "--print"], ["settings"]]) await runCli([...argv, "--data", dir], quiet);
 
 const srv = startServer({ dataDir: dir });

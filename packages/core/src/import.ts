@@ -3,6 +3,7 @@
  * into the archive, de-duplicating by (source, source_id) and message id.
  */
 import { Archive } from "./archive.ts";
+import { explainManifest, parseClaudeManifest } from "./claude-manifest.ts";
 import { sha256Hex, type Importer } from "./importer.ts";
 import { ZipError, ZipReader } from "./zip.ts";
 import { chatgptImporter } from "../../importers/chatgpt/index.ts";
@@ -95,6 +96,14 @@ export function importZip(archive: Archive, bytes: Uint8Array, opts: { filename?
     conversations: 0, newConversations: 0, updatedConversations: 0, newMessages: 0, missingInThisExport: 0, warnings: [],
   };
   let zip: ZipReader;
+  if (!ZipReader.isZip(bytes)) {
+    const m = parseClaudeManifest(bytes);
+    if (m) {
+      summary.skipped = { kind: "claude_manifest", en: explainManifest(m, filename, "en"), ru: explainManifest(m, filename, "ru") };
+      summary.error = summary.skipped.en;
+      return summary;
+    }
+  }
   try {
     if (!ZipReader.isZip(bytes)) throw new ZipError("this file is not a zip archive");
     zip = new ZipReader(bytes);

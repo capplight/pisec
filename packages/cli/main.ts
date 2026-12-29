@@ -3,8 +3,9 @@
  * pisec — command line entry point (also the entry of the single-file binary).
  *   pisec import <zip>...    pisec search <query>    pisec serve    pisec mcp    pisec export <id>
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { explainManifest, isNeeded, parseClaudeManifest, type ClaudeManifest } from "../core/src/claude-manifest.ts";
 import { Archive } from "../core/src/archive.ts";
 import { importDemo } from "../core/src/demo.ts";
 import { importZip, type ImportSummary } from "../core/src/import.ts";
@@ -28,7 +29,8 @@ const defaultIo: Io = {
 const HELP = `Pisec ${PISEC_VERSION} — local archive of your AI chats
 
 Usage:
-  pisec import <export.zip>... [--no-raw]  Import ChatGPT / Claude data exports
+  pisec import <export.zip | folder | manifest.json>... [--no-raw] [--lang ru|en]
+                                   Import ChatGPT / Claude data exports (a folder: every zip in it)
                                    (--no-raw: do not keep a copy of the zip in raw/)
   pisec search <query> [options]   Search (--source chatgpt|claude, --from YYYY-MM-DD, --to YYYY-MM-DD,
                                    --role user|assistant, --limit N, --json)
@@ -150,8 +152,10 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
       let a: Archive | null = null;
       let failed = 0;
       let imported = 0;
+      const plan = planImport(rest, lang, io);
+      failed += plan.failed;
       try {
-        for (const file of rest) {
+        for (const file of plan.files) {
           let bytes: Uint8Array;
           try { bytes = readFileSync(file); } catch (e) { io.err(`✗ ${file}: ${(e as Error).message}`); failed++; continue; }
           a ??= create();
@@ -301,6 +305,68 @@ function fmtBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+const isManifestFile = (path: string): ClaudeManifest | null => {
+  try {
+    if (!/\.json$/i.test(path) || statSync(path).size > 4 * 1024 * 1024) return null;
+    return parseClaudeManifest(readFileSync(path));
+  } catch { return null; }
+};
+
+/**
+ * RX-5: turns the arguments of `pisec import` into the list of zips to import.
+ *  - a folder: the zips listed by a Claude manifest in it (in its order), then every other zip;
+ *  - a Claude manifest: the zips it lists that lie next to it; missing ones are reported
+ *    (a missing conversations zip is a failure, other categories are skipped anyway);
+ *  - anything else: imported as is.
+ */
+function planImport(args: string[], lang: "ru" | "en", io: Io): { files: string[]; failed: number } {
+  const files: string[] = [];
+  const seen = new Set<string>();
+  let failed = 0;
+  const add = (p: string) => { const k = resolve(p).toLowerCase(); if (!seen.has(k)) { seen.add(k); files.push(p); } };
+  const fromManifest = (path: string, m: ClaudeManifest) => {
+    const dir = dirname(path);
+    const present = (f: { filename: string }) => existsSync(join(dir, f.filename));
+    const missing = m.files.filter((f) => !present(f));
+    if (missing.length) {
+      io.out(explainManifest(m, basename(path), lang, dir, present));
+      const needed = missing.filter(isNeeded);
+      if (needed.length || missing.length === m.files.length) {
+        io.err(lang === "ru"
+          ? `✗ ${basename(path)}: не хватает файлов: ${missing.map((f) => f.filename).join(", ")}`
+          : `✗ ${basename(path)}: missing files: ${missing.map((f) => f.filename).join(", ")}`);
+        failed++;
+      }
+    } else {
+      io.out(lang === "ru"
+        ? `${basename(path)}: манифест экспорта Claude, все ${m.files.length} файлов на месте — импортирую.`
+        : `${basename(path)}: Claude export manifest, all ${m.files.length} files are here — importing.`);
+    }
+    for (const f of m.files) if (present(f)) add(join(dir, f.filename));
+  };
+  for (const arg of args) {
+    let isDir = false;
+    try { isDir = statSync(arg).isDirectory(); } catch { /* reported when read */ }
+    if (isDir) {
+      const names = readdirSync(arg).sort((x, y) => x.localeCompare(y, "en", { numeric: true }));
+      const zips = names.filter((n) => /\.zip$/i.test(n) && !statSync(join(arg, n)).isDirectory());
+      const manifests = names.map((n) => [n, isManifestFile(join(arg, n))] as const).filter(([, m]) => m);
+      if (!zips.length && !manifests.length) {
+        io.err(lang === "ru" ? `✗ ${arg}: в папке нет файлов .zip` : `✗ ${arg}: no .zip files in this folder`);
+        failed++;
+        continue;
+      }
+      for (const [n, m] of manifests) fromManifest(join(arg, n), m!);
+      for (const z of zips) add(join(arg, z));
+      continue;
+    }
+    const m = isManifestFile(arg);
+    if (m) fromManifest(arg, m);
+    else add(arg);
+  }
+  return { files, failed };
 }
 
 /** Opens the default browser (a local process, not a network request). */
