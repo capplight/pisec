@@ -91,7 +91,8 @@ export function partText(p: OcaPart): string {
     case "citation":
       return [p.title, p.text].filter(Boolean).join(" ");
     case "attachment":
-      return p.name ?? "";
+      // a vendor file id standing in for an unknown name (file-AbC123, file_00ab…) is not text
+      return p.name && !/^file[-_][A-Za-z0-9]+$/.test(p.name) ? p.name : "";
     case "audio":
       return p.transcript ?? "";
     case "image_generated":

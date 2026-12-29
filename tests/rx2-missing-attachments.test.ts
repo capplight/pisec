@@ -116,3 +116,15 @@ describe("RX-2: attachment names and missing files", () => {
     expect(html).not.toContain("файла нет в экспорте");
   });
 });
+
+describe("RX-2: a file id used as the name is not search text", () => {
+  test("snippets do not start with file-… ids", async () => {
+    const { search } = await import("../packages/core/src/search.ts");
+    const a = new Archive(dataDir, { readonly: true });
+    try {
+      const h = search(a.db, { query: "файла нет" }).hits[0];
+      expect(h.snippet.text).not.toContain("file-Gone333");
+      expect(search(a.db, { query: "план-квартиры" }).hits.length).toBe(1); // a real name stays searchable
+    } finally { a.close(); }
+  });
+});
