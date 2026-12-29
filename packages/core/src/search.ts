@@ -4,6 +4,7 @@
  * The index is contentless: original text lives in `messages.text`.
  */
 import type { Database, Statement } from "bun:sqlite";
+import { partText, type OcaPart } from "./oca.ts";
 import { stemText, stemToken, tokenize } from "./stem/index.ts";
 
 const TOKENIZE = "tokenize='unicode61 remove_diacritics 0'";
@@ -159,7 +160,30 @@ export interface SearchHit {
   snippet: Snippet;
   matches: number;
   title_match: boolean;
+  /** RX-4: the words were found only in the model's thinking (reasoning), not in the visible text. */
+  in_thinking: boolean;
   score: number;
+}
+
+/**
+ * RX-4: a match only inside `thinking` parts weighs this much of a normal match (bm25 scores are
+ * negative, so a factor below 1 ranks it lower). Thinking stays searchable but never outranks a
+ * similar match in what the user or the assistant actually wrote.
+ */
+export const THINKING_WEIGHT = 0.25;
+
+/** Visible text and thinking text of a stored message (`content` is null for plain text). */
+function splitText(text: string, content: string | null): { visible: string; thinking: string } {
+  if (!content) return { visible: text, thinking: "" };
+  let parts: OcaPart[];
+  try { parts = JSON.parse(content); } catch { return { visible: text, thinking: "" }; }
+  if (!Array.isArray(parts)) return { visible: text, thinking: "" };
+  const vis: string[] = [], think: string[] = [];
+  for (const p of parts) {
+    const s = partText(p);
+    if (s) (p.type === "thinking" ? think : vis).push(s);
+  }
+  return { visible: vis.join("\n"), thinking: think.join("\n") };
 }
 
 export interface SearchResult {
@@ -188,12 +212,12 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
   if (opts.role) { where.push("m.role = ?"); args.push(opts.role); }
   const scan = (limit + offset) * 10 + 50;
 
-  type Row = { score: number; conv_id: string; msg_id: string; role: string; created_at: string | null; text: string };
+  type Row = { score: number; conv_id: string; msg_id: string; role: string; created_at: string | null; text: string; content: string | null; inThinking?: boolean };
   let rows: Row[];
   try {
     rows = db
       .query(
-        `SELECT bm25(messages_fts) AS score, m.conv_id, m.msg_id, m.role, m.created_at, m.text
+        `SELECT bm25(messages_fts) AS score, m.conv_id, m.msg_id, m.role, m.created_at, m.text, m.content
          FROM messages_fts f JOIN messages m ON m.rowid = f.rowid JOIN conversations c ON c.id = m.conv_id
          WHERE messages_fts MATCH ? ${where.length ? "AND " + where.join(" AND ") : ""}
          ORDER BY score LIMIT ${scan}`,
@@ -202,6 +226,14 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
   } catch {
     return { hits: [], total: 0, took_ms: Math.round(performance.now() - t0) };
   }
+
+  // RX-4: matches only in thinking rank lower; the snippet then comes from the thinking text
+  for (const r of rows) {
+    const { visible, thinking } = splitText(r.text, r.content);
+    if (thinking && !hasHit(visible, pq)) { r.inThinking = true; r.score *= THINKING_WEIGHT; r.text = thinking; }
+    else r.text = visible;
+  }
+  rows.sort((x, y) => x.score - y.score);
 
   const byConv = new Map<string, { best: Row | null; n: number; title: boolean; titleScore: number }>();
   for (const r of rows) {
@@ -261,12 +293,16 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
     }
     if (perTerm.length === pq.terms.length) {
       perTerm.sort((x, y) => x.size - y.size);
-      const msgQ = db.query("SELECT conv_id, msg_id, role, created_at, text FROM messages WHERE rowid = ?");
+      const msgQ = db.query("SELECT conv_id, msg_id, role, created_at, text, content FROM messages WHERE rowid = ?");
       for (const [convId, first] of perTerm[0]) {
         if (byConv.has(convId) || !perTerm.every((m) => m.has(convId))) continue;
         const score = perTerm.reduce((sum, m) => sum + m.get(convId)!.score, 0) / 2; // weaker than an in-message match
         const rowid = perTerm.map((m) => m.get(convId)!).find((x) => x.rowid !== null)?.rowid ?? first.rowid;
         const best = rowid !== null ? ({ score, ...(msgQ.get(rowid) as Omit<Row, "score">) } as Row) : null;
+        if (best) {
+          const { visible, thinking } = splitText(best.text, best.content);
+          if (thinking && !hasHit(visible, pq)) { best.inThinking = true; best.text = thinking; } else best.text = visible;
+        }
         byConv.set(convId, { best, n: pq.terms.length, title: false, titleScore: 0 });
       }
     }
@@ -297,10 +333,16 @@ export function search(db: Database, opts: SearchOptions): SearchResult {
       snippet: makeSnippet(x(msg?.text ?? ""), pq),
       matches: g.n,
       title_match: g.title,
+      in_thinking: !!g.best?.inThinking,
       score: Math.round(rank * 1000) / 1000,
     };
   });
   return { hits, total: ranked.length, took_ms: Math.round((performance.now() - t0) * 10) / 10 };
+}
+
+/** Whether any word of the query occurs in `text` (same rules as the snippet highlighting). */
+function hasHit(text: string, pq: Pick<ParsedQuery, "stems" | "prefixes" | "stemPrefixes">): boolean {
+  return !!text && makeSnippet(text, pq, text.length + 1).marks.length > 0;
 }
 
 const MASK_LABEL = /\[(?:email|phone|card|api-key|secret)\]/g;

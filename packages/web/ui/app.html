@@ -260,7 +260,7 @@ async function showSearch(params) {
       <label class="chk"><input type="checkbox" id="selAll"> ${esc(T("selectAll"))}</label><button id="copySel" disabled>${esc(T("copySelected", 0))}</button></div>` +
     r.hits.map((h, i) => `<div class="card hit" data-i="${i}"><div class="row"><input type="checkbox" class="sel" data-i="${i}"><h3 style="margin:0">${esc(h.title || T("untitled"))}</h3></div>
       <div class="row muted">${badge(h.source)}<span>${esc(fmtDate(h.message_created_at || h.conversation_created_at))}</span>${h.role ? `<span>· ${esc(T(h.role))}</span>` : ""}</div>
-      <div>${snippetHtml(h.snippet)}</div></div>`).join("");
+      <div>${h.in_thinking ? `<span class="muted">${esc(T("thinking"))}:</span> ` : ""}${snippetHtml(h.snippet)}</div></div>`).join("");
   const sel = () => [...v.querySelectorAll(".sel:checked")].map((c) => lastHits[+c.dataset.i]);
   const upd = () => { const n = sel().length; const b = $("#copySel"); b.disabled = !n; b.textContent = T("copySelected", n); };
   v.querySelectorAll(".sel").forEach((c) => { c.onclick = (e) => e.stopPropagation(); c.onchange = upd; });

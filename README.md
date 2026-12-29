@@ -53,6 +53,9 @@ pisec settings keep_raw on|off                     # keep copies of imported zip
 ```
 Search syntax: words are ANDed (inside one conversation), `"exact phrase"`, `-exclude`, `prefix*`.
 "борщ" finds "борща" and "борщом", "running" finds "runs".
+The model's reasoning (ChatGPT `thoughts` / `reasoning_recap`, Claude `thinking`) is searchable too, but a
+match only in the reasoning ranks lower than a match in the visible text, and is labelled "(in thinking)";
+the snippet is taken from the visible text whenever the words are there.
 
 The archive lives in `%LOCALAPPDATA%\Pisec` (Windows), `~/Library/Application Support/Pisec`
 (macOS) or `$XDG_DATA_HOME/pisec` (Linux). Override with `--data <dir>` or `PISEC_HOME`.

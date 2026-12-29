@@ -170,7 +170,7 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
         if (!r.hits.length) { io.out("Nothing found."); return 0; }
         for (const h of r.hits) {
           io.out(`${sourceName(h.source)} · ${fmtDate(h.message_created_at ?? h.conversation_created_at, false)} · ${h.title}`);
-          io.out(`   ${markSnippet(h.snippet, "[", "]")}`);
+          io.out(`   ${h.in_thinking ? "(in thinking) " : ""}${markSnippet(h.snippet, "[", "]")}`);
           io.out(`   id: ${h.conversation_id}`);
         }
         io.out(`${r.hits.length} of ${r.total} conversations · ${r.took_ms} ms`);

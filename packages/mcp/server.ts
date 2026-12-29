@@ -247,7 +247,7 @@ export class McpServer {
         if (!r.hits.length) return `No conversations found for "${a.query}".`;
         const lines = r.hits.map((h, i) =>
           `${i + 1}. [${sourceName(h.source)}, ${fmtDate(h.message_created_at ?? h.conversation_created_at, false)}] ${h.title}\n` +
-          `   ${markSnippet(h.snippet)}\n` +
+          `   ${h.in_thinking ? "(found only in the model's thinking) " : ""}${markSnippet(h.snippet)}\n` +
           `   id: ${h.conversation_id}${h.message_id ? ` · message_id: ${h.message_id}` : ""}${h.url ? ` · ${h.url}` : ""}`);
         return `Found ${r.total} conversation(s) for "${a.query}" (showing ${r.hits.length}):\n\n${lines.join("\n\n")}`;
       }
