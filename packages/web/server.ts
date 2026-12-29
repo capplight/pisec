@@ -217,6 +217,8 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
 
   if (GET && p === "/api/blob") {
     const ref = q.get("ref") ?? "";
+    // RX-2: an attachment the export does not contain is not an error, just absent
+    if (ref.startsWith("missing:")) return json({ error: "file not included in the export", not_included: true }, 404);
     const file = a.blobPath(ref);
     if (!file) return json({ error: "not found" }, 404);
     const mime = a.blobMime(ref) ?? "application/octet-stream";

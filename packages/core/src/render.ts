@@ -18,7 +18,7 @@ export function fmtDate(iso: string | null | undefined, withTime = true): string
 type Lang = "en" | "ru";
 const L = {
   en: { user: "User", assistant: "Assistant", system: "System", tool: "Tool", source: "Source", created: "Created", exported: "Exported with Pisec", attachment: "Attachment", notIncluded: "file not included in the export", thinking: "Thinking", toolCall: "Tool call", toolResult: "Tool result", generated: "Generated image", unknown: "Unsupported content", otherBranches: "Other branches", branchFrom: "Branch after message", hiddenBranches: (n: number) => `${n} alternative branch(es) not shown.`, audio: "Audio" },
-  ru: { user: "Пользователь", assistant: "Ассистент", system: "Система", tool: "Инструмент", source: "Источник", created: "Создан", exported: "Выгружено из Pisec", attachment: "Вложение", notIncluded: "файла нет в экспорте", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента", generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", otherBranches: "Другие ветки", branchFrom: "Ветка после сообщения", hiddenBranches: (n: number) => `Альтернативных веток не показано: ${n}.`, audio: "Аудио" },
+  ru: { user: "Пользователь", assistant: "Ассистент", system: "Система", tool: "Инструмент", source: "Источник", created: "Создан", exported: "Выгружено из Pisec", attachment: "Вложение", notIncluded: "файл не включён в экспорт", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента", generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", otherBranches: "Другие ветки", branchFrom: "Ветка после сообщения", hiddenBranches: (n: number) => `Альтернативных веток не показано: ${n}.`, audio: "Аудио" },
 };
 
 export interface RenderOptions {
@@ -43,7 +43,7 @@ export function renderPart(p: OcaPart, o: RenderOptions = {}): string {
     case "thinking": return `> *${t.thinking}:* ${x(p.text).replace(/\n/g, "\n> ")}`;
     case "attachment": {
       const ok = o.attachmentAvailable ? o.attachmentAvailable(p.ref) : !String(p.ref ?? "").startsWith("missing:");
-      return `*[${t.attachment}: ${p.name ?? p.ref ?? "?"}${ok ? "" : ` — ${t.notIncluded}`}]*`;
+      return `*[${t.attachment}: ${p.name || String(p.ref ?? "?").replace(/^missing:/, "")}${ok ? "" : ` — ${t.notIncluded}`}]*`;
     }
     case "image_generated": return `*[${t.generated}${p.prompt ? `: ${x(p.prompt)}` : ""}]*`;
     case "tool_call": return `*${t.toolCall}: \`${p.name}\`*\n` + fence(x(typeof p.input === "string" ? p.input : JSON.stringify(p.input ?? null, null, 2)), "json");

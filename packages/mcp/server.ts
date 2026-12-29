@@ -260,7 +260,7 @@ export class McpServer {
         const slice = path.slice(Math.max(0, i - win), i + win + 1);
         const head = `${c.title} — ${sourceName(c.source)}, ${fmtDate(c.created_at, false)}${c.url ? ` (${c.url})` : ""}\nid: ${c.id}`;
         const body = slice.map((m) => {
-          const text = m.content.map((p) => renderPart(p)).filter((s) => s.trim()).join("\n");
+          const text = m.content.map((p) => renderPart(p, { attachmentAvailable: (r) => !!(r && this.archive.blobPath(r)) })).filter((s) => s.trim()).join("\n");
           return `--- ${m.role}${m.model ? ` (${m.model})` : ""}, ${fmtDate(m.created_at)} · message_id: ${m.id}${m.id === a.around_message_id ? " <- match" : ""}\n${text}`;
         });
         return `${head}\n\n${body.join("\n\n")}`;

@@ -25,6 +25,22 @@ function indexFiles(zip: ZipReader): Map<string, string> {
   return map;
 }
 
+/** conversation_asset_file_names.json (2026 exports): `{ "file-<id>": "original name.png" }`. */
+function loadAssetNames(zip: ZipReader, ctx: ImportContext): Map<string, string> {
+  const map = new Map<string, string>();
+  const f = zip.names().find((n) => /(^|\/)conversation_asset_file_names\.json$/i.test(n));
+  if (!f) return map;
+  try {
+    const v = JSON.parse(zip.readText(f));
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const [k, name] of Object.entries(v)) if (typeof name === "string" && name.trim()) map.set(k, name);
+    }
+  } catch (e) {
+    ctx.warn(`${f}: ${(e as Error).message}; original attachment names are not restored`);
+  }
+  return map;
+}
+
 function pointerId(p: unknown): string | null {
   if (typeof p !== "string") return null;
   const m = /^(?:file-service|sediment):\/\/(.+)$/.exec(p);
@@ -55,6 +71,7 @@ export const chatgptImporter: Importer = {
 
   *parse(zip, ctx) {
     const files = indexFiles(zip);
+    const assetNames = loadAssetNames(zip, ctx);
     const blobCache = new Map<string, { ref: string; att: OcaAttachment }>();
     const resolve = (fileId: string, meta: { name?: string; mime?: string; size?: number }) => {
       const cached = blobCache.get(fileId);
@@ -64,15 +81,19 @@ export const chatgptImporter: Importer = {
       if (entry) {
         try {
           const bytes = zip.read(entry);
-          const name = meta.name ?? (baseName(entry).slice(fileId.length + 1) || null);
-          const mime = meta.mime ?? mimeFromName(entry);
+          // `file-<id>-<name>` (older exports) or `file-<id>.dat` (2026): `.dat` is not a name
+          const fromEntry = baseName(entry).slice(fileId.length + 1);
+          const name = meta.name ?? assetNames.get(fileId) ?? (fromEntry && fromEntry.toLowerCase() !== "dat" ? fromEntry : fileId);
+          const mime = meta.mime ?? mimeFromName(name) ?? mimeFromName(entry);
           res = { ref: ctx.blobs.put(bytes, mime), att: attachmentEntry(true, { size: bytes.length, mime, name }) };
         } catch (e) {
           ctx.warn(`attachment ${fileId}: ${(e as Error).message}`);
-          res = { ref: `missing:${fileId}`, att: attachmentEntry(false, { ...meta }) };
+          res = { ref: `missing:${fileId}`, att: attachmentEntry(false, { ...meta, name: meta.name ?? assetNames.get(fileId) ?? fileId }) };
         }
       } else {
-        res = { ref: `missing:${fileId}`, att: attachmentEntry(false, { name: meta.name, mime: meta.mime, size: meta.size }) };
+        // not in the zip (the export simply does not include it): not an error
+        const name = meta.name ?? assetNames.get(fileId) ?? fileId;
+        res = { ref: `missing:${fileId}`, att: attachmentEntry(false, { name, mime: meta.mime ?? mimeFromName(name), size: meta.size }) };
       }
       blobCache.set(fileId, res);
       return res;

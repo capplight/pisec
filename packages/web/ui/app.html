@@ -122,7 +122,7 @@ const I18N = {
     back: "← Назад", copyContext: "Скопировать контекст", exportMd: "Экспорт в Markdown", openVendor: "Открыть у вендора", copied: "Скопировано в буфер обмена",
     copySelected: (n) => `Скопировать контекст (${n})`, selectAll: "Выбрать все", importing: "Импортирую…", imported: "Импорт завершён",
     user: "Вы", assistant: "Ассистент", system: "Система", tool: "Инструмент", version: (i, n) => `версия ${i}/${n}`,
-    attachment: "Вложение", notIncluded: "файла нет в экспорте", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
+    attachment: "Вложение", notIncluded: "файл не включён в экспорт", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
     generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", missing: "нет в последнем экспорте",
     privacyTitle: "Фильтр личных данных", piiContext: "Скрывать личные данные в «Скопировать контекст»", piiMcp: "Скрывать личные данные для Claude (MCP)",
     piiNote: "Почта, телефоны, номера карт и ключи API заменяются на [email], [phone], [card], [api-key]. Имена и адреса пока не распознаются.",
@@ -303,7 +303,7 @@ function partHtml(p, blobs) {
     case "attachment": case "image_generated": {
       const ok = blobs[p.ref];
       if (ok && (!p.mime || p.mime.startsWith("image/") || p.type === "image_generated")) return `<img alt="${esc(p.name || T("attachment"))}" src="/api/blob?ref=${encodeURIComponent(p.ref)}" onerror="this.replaceWith(document.createTextNode('[' + this.alt + ']'))">${p.prompt ? `<div class="muted">${esc(p.prompt)}</div>` : ""}`;
-      return `<div class="muted">[${esc(p.type === "image_generated" ? T("generated") : T("attachment"))}: ${esc(p.name || p.prompt || p.ref)}${ok ? "" : " — " + esc(T("notIncluded"))}]</div>`;
+      return `<div class="muted">[${esc(p.type === "image_generated" ? T("generated") : T("attachment"))}: ${esc(p.name || p.prompt || String(p.ref || "").replace(/^missing:/, ""))}${ok ? "" : " — " + esc(T("notIncluded"))}]</div>`;
     }
     case "tool_call": return `<div class="muted">${esc(T("toolCall"))}: <code>${esc(p.name)}</code></div><pre>${esc(typeof p.input === "string" ? p.input : JSON.stringify(p.input, null, 2))}</pre>`;
     case "tool_result": return `<div class="muted">${esc(T("toolResult"))}${p.name ? " (" + esc(p.name) + ")" : ""}</div><pre>${esc(p.text ?? JSON.stringify(p.output))}</pre>`;

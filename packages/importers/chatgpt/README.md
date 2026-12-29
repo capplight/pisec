@@ -10,7 +10,14 @@ fixtures in `fixtures/generator/chatgpt.ts` are invented.
 | `conversations-000.json`, `conversations-001.json`, … | yes | Since Feb 2026, conversations are split into parts. Matched by mask `conversations(-N)?.json` in any folder, sorted numerically |
 | `conversations.json` | yes | Legacy single-file layout |
 | `file-<ID>-<name>`, `file_<hex>-<name>`, `dalle-generations/…` | yes | Attachments, matched by the id in `asset_pointer` (`file-service://file-<ID>`, `sediment://file_<hex>`) |
-| `export_manifest.json`, `user.json`, `user_settings.json`, `message_feedback.json`, `chat.html` | no | Kept in the raw copy only |
+| `file-<ID>.dat` | yes | Attachments in 2026 exports (checked on a real export, Dec 2026): the extension is always `.dat`, the name is not in the file name |
+| `conversation_asset_file_names.json` | yes | `{ "file-<ID>": "original name" }`: restores the original name when `metadata.attachments[].name` is absent |
+| `export_manifest.json`, `user.json`, `user_settings.json`, `message_feedback.json`, `chat.html`, `index.html`, `ads.json`, `conversation_summaries.json`, `library_files.json`, `sectioned_conversations.json`, `sites/…` | no | Kept in the raw copy only |
+
+Some attachments referenced by messages are not in the export at all (on a real export: 41 of 350,
+absent from the zip and from the name map). They are imported as `missing:<file id>` with
+`available: false`; every view says "file not included in the export" («файл не включён в экспорт»),
+not an error.
 
 ## Conversation
 `{ id | conversation_id, title, create_time, update_time (unix seconds, float), mapping, current_node, gizmo_id, gizmo_type, default_model_slug, … }`
