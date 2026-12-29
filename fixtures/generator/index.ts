@@ -2,13 +2,14 @@
  * Public API of the fictional fixture generator. Deterministic for a given seed.
  */
 import { strToU8, zipSync } from "fflate";
-import { chatGptConversationJson, chatGptZip } from "./chatgpt.ts";
+import { chatGptConversationJson, chatGptRealLayoutZip, chatGptZip } from "./chatgpt.ts";
 import { claudeRichConversation, claudeZip, CLAUDE_ROOT } from "./claude.ts";
 import { generateConversations } from "./scenario.ts";
 import { ZIP_MTIME } from "./rng.ts";
 
 export { generateConversations, VACATION_TIME, extraCount } from "./scenario.ts";
-export { chatGptZip, chatGptConversationJson } from "./chatgpt.ts";
+export { chatGptZip, chatGptConversationJson, chatGptRealLayoutZip, chatGptVoiceConversation } from "./chatgpt.ts";
+export { buildClaudeSplitExport } from "./claude-split.ts";
 export { claudeZip } from "./claude.ts";
 
 export const DEFAULT_SEED = 42;
@@ -27,6 +28,8 @@ export function buildFixtureSet(seed = DEFAULT_SEED, count = 24): FixtureSet {
     "chatgpt-parts.zip": chatGptZip(g1, { layout: "parts", perPart: 10 }),
     "chatgpt-parts-newer.zip": chatGptZip(g2, { layout: "parts", perPart: 10 }),
     "chatgpt-single.zip": chatGptZip(g1, { layout: "single" }),
+    // RX-7: the layout of a real export (Dec 2026)
+    "chatgpt-2026-12.zip": chatGptRealLayoutZip(g1).zip,
     "claude.zip": claudeZip(c1, { extra: [claudeRichConversation()] }),
     "claude-newer.zip": claudeZip(c2, { extra: [claudeRichConversation()] }),
     ...brokenFixtures(seed),
