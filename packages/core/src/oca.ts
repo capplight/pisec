@@ -20,7 +20,8 @@ export type OcaSource =
 export type OcaRole = "user" | "assistant" | "system" | "tool";
 
 export type OcaPart =
-  | { type: "text"; text: string }
+  /** `hidden`: text the app inserted (e.g. Claude injected_prompt_block): kept and shown, never searched. */
+  | { type: "text"; text: string; hidden?: boolean }
   | { type: "code"; text: string; language?: string | null }
   | { type: "attachment"; ref: string | null; name?: string | null; mime?: string | null }
   | { type: "image_generated"; ref: string | null; prompt?: string | null }
@@ -81,6 +82,7 @@ export function ocaId(source: string, sourceId: string): string {
 export function partText(p: OcaPart): string {
   switch (p.type) {
     case "text":
+      return p.hidden ? "" : p.text;
     case "code":
     case "thinking":
       return p.text;

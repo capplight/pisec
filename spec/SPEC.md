@@ -53,7 +53,7 @@ branch only.
 
 | `type` | Fields | Notes |
 |---|---|---|
-| `text` | `text` | Markdown allowed |
+| `text` | `text`, optional `hidden` | Markdown allowed. `hidden: true`: text the app inserted (e.g. Claude `injected_prompt_block`); readers SHOULD show it as such and SHOULD NOT search it |
 | `code` | `text`, `language` | |
 | `attachment` | `ref`, `name`, `mime` | File uploaded by the user |
 | `image_generated` | `ref`, `prompt` | Image produced by the model |

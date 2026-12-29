@@ -235,7 +235,7 @@ async function handleApi(req: Request, url: URL, a: Archive, o: ServerOptions): 
       throw new ClientError("X-Filename is not a valid URI-encoded name");
     }
     const s = importZip(a, bytes, { filename });
-    return json(s, s.ok ? 200 : 400);
+    return json(s, s.ok || s.skipped ? 200 : 400);
   }
 
   if (POST && p === "/api/demo") return json(importDemo(a));

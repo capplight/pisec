@@ -50,7 +50,17 @@ Common options:
 Search syntax: words are ANDed, "exact phrase", -exclude, prefix*.
 Pisec makes no network requests: your chats stay on this computer.`;
 
-function printSummary(io: Io, s: ImportSummary) {
+/** Language of messages: --lang, then PISEC_LANG, then the system locale. */
+function uiLang(flag: string | true | undefined): "ru" | "en" {
+  const v = (typeof flag === "string" ? flag : process.env.PISEC_LANG ?? Intl.DateTimeFormat().resolvedOptions().locale ?? "").toLowerCase();
+  return v.startsWith("ru") ? "ru" : "en";
+}
+
+function printSummary(io: Io, s: ImportSummary, lang: "ru" | "en" = "en") {
+  if (s.skipped) {
+    io.out(`– ${s.filename}: ${s.skipped[lang]}`);
+    return;
+  }
   if (!s.ok) {
     io.err(`✗ ${s.filename}: ${s.error}`);
     return;
@@ -132,6 +142,7 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
   switch (cmd) {
     case "import": {
       if (!rest.length) { io.err("usage: pisec import <export.zip>..."); return 2; }
+      const lang = uiLang(args.flags.lang);
       // QA2-5: the archive is created only when a file could be read, and removed again if this
       // command created it and nothing was imported (a typo in the file name leaves no trace).
       const hadDir = existsSync(dataDir);
@@ -146,9 +157,9 @@ async function runCommand(argv: string[], io: Io): Promise<number> {
           a ??= create();
           const t0 = performance.now();
           const s = importZip(a, bytes, { filename: basename(file), ...(args.flags["no-raw"] ? { keepRaw: false } : {}) });
-          printSummary(io, s);
+          printSummary(io, s, lang);
           if (s.ok) { imported++; io.out(`  took ${((performance.now() - t0) / 1000).toFixed(1)} s`); }
-          else failed++;
+          else if (!s.skipped) failed++;
         }
       } finally {
         a?.close();

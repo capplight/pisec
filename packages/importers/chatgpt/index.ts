@@ -6,6 +6,7 @@ import {
   type ImportContext, type Importer,
 } from "../../core/src/importer.ts";
 import { ocaId, OCA_VERSION, type OcaAttachment, type OcaConversation, type OcaMessage, type OcaPart, type OcaRole } from "../../core/src/oca.ts";
+import { mimeFromName } from "../../core/src/mime.ts";
 import { breakCycles, orderMessages } from "../../core/src/tree.ts";
 import { baseName, type ZipReader } from "../../core/src/zip.ts";
 
@@ -47,10 +48,6 @@ function pointerId(p: unknown): string | null {
   return m ? m[1] : p || null;
 }
 
-function mimeFromName(name: string): string | null {
-  const ext = name.toLowerCase().split(".").pop() ?? "";
-  return ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", pdf: "application/pdf", txt: "text/plain", csv: "text/csv", wav: "audio/wav", mp3: "audio/mpeg" } as Record<string, string>)[ext] ?? null;
-}
 
 function mediaMime(kind: "audio" | "video" | "image", format: string): string | null {
   const known: Record<string, string> = { wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg", opus: "audio/ogg", webm: `${kind === "audio" ? "audio" : "video"}/webm`, mp4: kind === "audio" ? "audio/mp4" : "video/mp4", m4a: "audio/mp4", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };

@@ -3,6 +3,7 @@
  * Uploaded files are not part of the Claude export: attachments get `available: false`.
  */
 import { attachmentEntry, conversationFiles, iso, peek, type ImportContext, type Importer } from "../../core/src/importer.ts";
+import { mimeFromName } from "../../core/src/mime.ts";
 import { ocaId, OCA_VERSION, type OcaAttachment, type OcaConversation, type OcaMessage, type OcaPart } from "../../core/src/oca.ts";
 import { breakCycles, orderMessages } from "../../core/src/tree.ts";
 import type { ZipReader } from "../../core/src/zip.ts";
@@ -25,12 +26,31 @@ function loadProjects(zip: ZipReader, ctx: ImportContext): Map<string, string> {
   return map;
 }
 
+/** Entries that are never conversations (other categories of the split export, account data). */
+const NOT_CONVERSATIONS = /(^|\/)(users|projects|login_history|billing|payments|artifacts|time_spent)\.json$|^(projects|memories|artifacts|reflections)\//i;
+
+/**
+ * conversations.json / conversations-NNN.json; otherwise (RX-6, the split 2026 export whose inner
+ * layout may change) any JSON array of objects with `uuid` and `chat_messages`, whatever its name.
+ */
+export function claudeConversationFiles(zip: ZipReader): string[] {
+  const std = conversationFiles(zip);
+  if (std.length) return std;
+  return zip.names()
+    .filter((n) => /\.json$/i.test(n) && !NOT_CONVERSATIONS.test(n))
+    .filter((n) => {
+      const head = peek(zip, n, 1 << 16).trimStart();
+      return head.startsWith("[") && head.includes('"chat_messages"') && head.includes('"uuid"');
+    })
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+}
+
 export const claudeImporter: Importer = {
   source: "claude",
   version: CLAUDE_IMPORTER_VERSION,
 
   detect(zip) {
-    const files = conversationFiles(zip);
+    const files = claudeConversationFiles(zip);
     if (files.length === 0) return false;
     const head = peek(zip, files[0], 1 << 16);
     if (head.includes('"chat_messages"')) return true;
@@ -39,7 +59,7 @@ export const claudeImporter: Importer = {
 
   *parse(zip, ctx) {
     const projects = loadProjects(zip, ctx);
-    for (const file of conversationFiles(zip)) {
+    for (const file of claudeConversationFiles(zip)) {
       let list: unknown;
       try {
         list = JSON.parse(zip.readText(file));
@@ -66,6 +86,18 @@ export const claudeImporter: Importer = {
 function convertParts(m: Json, attachments: Record<string, OcaAttachment>): OcaPart[] {
   const out: OcaPart[] = [];
   const content: Json[] = Array.isArray(m.content) ? m.content : [];
+  const fileList: Json[] = [...(Array.isArray(m.attachments) ? m.attachments : []), ...(Array.isArray(m.files) ? m.files : [])].filter((a) => a && typeof a === "object");
+  const byUuid = new Map<string, Json>();
+  for (const f of fileList) if (f.file_uuid) byUuid.set(String(f.file_uuid), f);
+  const seen = new Set<string>();
+  // Uploaded files are not part of the Claude export: always `missing:` (shown as "not included in the export")
+  const addAttachment = (key: string, name: string, mime: string | null, size: number | null) => {
+    seen.add(key);
+    seen.add(name);
+    const ref = `missing:${key}`;
+    attachments[ref] = attachmentEntry(false, { name, mime, size });
+    out.push({ type: "attachment", ref, name, mime });
+  };
   if (content.length === 0) {
     if (typeof m.text === "string" && m.text) out.push({ type: "text", text: m.text });
   }
@@ -78,9 +110,29 @@ function convertParts(m: Json, attachments: Record<string, OcaAttachment>): OcaP
           out.push({ type: "citation", title: ci?.title ?? null, url: ci?.url ?? ci?.details?.url ?? null, text: ci?.text ?? null });
         }
         break;
-      case "thinking":
-        if (p.thinking) out.push({ type: "thinking", text: String(p.thinking) });
+      case "thinking": {
+        // RX-6: real 2026 exports may leave `thinking` empty and keep only `summaries[].summary`
+        const sums = Array.isArray(p.summaries) ? p.summaries.map((s: Json) => (typeof s?.summary === "string" ? s.summary : "")).filter(Boolean) : [];
+        const text = typeof p.thinking === "string" && p.thinking ? p.thinking : sums.length ? sums.join("\n") : typeof p.text === "string" ? p.text : "";
+        out.push({ type: "thinking", text });
         break;
+      }
+      case "image":
+      case "document": {
+        const fu = p.file_uuid ? String(p.file_uuid) : null;
+        const f = fu ? byUuid.get(fu) : undefined;
+        const name = String(f?.file_name ?? p.file_name ?? p.title ?? fu ?? p.type);
+        const mime = f?.file_type ?? mimeFromName(name) ?? (p.type === "image" ? "image/*" : null);
+        addAttachment(fu ?? name, name, mime, typeof f?.file_size === "number" ? f.file_size : null);
+        break;
+      }
+      case "injected_prompt_block": {
+        // text the app inserted into the prompt: kept, but hidden and never searched
+        const text = typeof p.text === "string" ? p.text : typeof p.content === "string" ? p.content
+          : Array.isArray(p.content) ? p.content.map((x: Json) => (typeof x?.text === "string" ? x.text : "")).filter(Boolean).join("\n") : "";
+        out.push({ type: "text", text, hidden: true });
+        break;
+      }
       case "tool_use":
         out.push({ type: "tool_call", name: String(p.name ?? "tool"), input: p.input ?? null });
         break;
@@ -93,14 +145,10 @@ function convertParts(m: Json, attachments: Record<string, OcaAttachment>): OcaP
         out.push({ type: "unknown", raw: p });
     }
   }
-  const seen = new Set<string>();
-  for (const a of [...(Array.isArray(m.attachments) ? m.attachments : []), ...(Array.isArray(m.files) ? m.files : [])]) {
-    const name = a?.file_name ? String(a.file_name) : null;
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    const ref = `missing:${name}`;
-    attachments[ref] = attachmentEntry(false, { name, mime: a.file_type ?? null, size: typeof a.file_size === "number" ? a.file_size : null });
-    out.push({ type: "attachment", ref, name, mime: a.file_type ?? null });
+  for (const a of fileList) {
+    const name = a.file_name ? String(a.file_name) : null;
+    if (!name || seen.has(name) || (a.file_uuid && seen.has(String(a.file_uuid)))) continue;
+    addAttachment(a.file_uuid ? String(a.file_uuid) : name, name, a.file_type ?? mimeFromName(name), typeof a.file_size === "number" ? a.file_size : null);
     if (typeof a.extracted_content === "string" && a.extracted_content.trim()) {
       out.push({ type: "text", text: `[${name}]\n${a.extracted_content}` });
     }

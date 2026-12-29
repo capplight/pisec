@@ -101,7 +101,7 @@ const I18N = {
     back: "← Back", copyContext: "Copy context", exportMd: "Export to Markdown", openVendor: "Open at vendor", copied: "Copied to clipboard",
     copySelected: (n) => `Copy context (${n})`, selectAll: "Select all", importing: "Importing…", imported: "Import finished",
     user: "You", assistant: "Assistant", system: "System", tool: "Tool", version: (i, n) => `version ${i}/${n}`,
-    attachment: "Attachment", notIncluded: "file not included in the export", thinking: "Thinking", toolCall: "Tool call", toolResult: "Tool result",
+    attachment: "Attachment", notIncluded: "file not included in the export", thinking: "Thinking", hiddenText: "hidden text inserted by the app", toolCall: "Tool call", toolResult: "Tool result",
     generated: "Generated image", unknown: "Unsupported content", missing: "not in the latest export",
     privacyTitle: "Privacy filter", piiContext: "Mask personal data in \u201cCopy context\u201d", piiMcp: "Mask personal data for Claude (MCP)",
     piiNote: "E-mails, phone numbers, card numbers and API keys are replaced with [email], [phone], [card], [api-key]. Names and addresses are not detected yet.",
@@ -122,7 +122,7 @@ const I18N = {
     back: "← Назад", copyContext: "Скопировать контекст", exportMd: "Экспорт в Markdown", openVendor: "Открыть у вендора", copied: "Скопировано в буфер обмена",
     copySelected: (n) => `Скопировать контекст (${n})`, selectAll: "Выбрать все", importing: "Импортирую…", imported: "Импорт завершён",
     user: "Вы", assistant: "Ассистент", system: "Система", tool: "Инструмент", version: (i, n) => `версия ${i}/${n}`,
-    attachment: "Вложение", notIncluded: "файл не включён в экспорт", thinking: "Размышления", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
+    attachment: "Вложение", notIncluded: "файл не включён в экспорт", thinking: "Размышления", hiddenText: "скрытый служебный текст приложения", toolCall: "Вызов инструмента", toolResult: "Результат инструмента",
     generated: "Сгенерированная картинка", unknown: "Неподдерживаемое содержимое", missing: "нет в последнем экспорте",
     privacyTitle: "Фильтр личных данных", piiContext: "Скрывать личные данные в «Скопировать контекст»", piiMcp: "Скрывать личные данные для Claude (MCP)",
     piiNote: "Почта, телефоны, номера карт и ключи API заменяются на [email], [phone], [card], [api-key]. Имена и адреса пока не распознаются.",
@@ -297,7 +297,7 @@ function pathFor(conv, choice, kids) {
 
 function partHtml(p, blobs) {
   switch (p.type) {
-    case "text": return `<div class="body">${esc(p.text)}</div>`;
+    case "text": return p.hidden ? `<div class="muted">[${esc(T("hiddenText"))}] ${esc(p.text)}</div>` : `<div class="body">${esc(p.text)}</div>`;
     case "code": return `<pre><code>${esc(p.text)}</code></pre>`;
     case "thinking": return `<div class="think">${esc(T("thinking"))}: ${esc(p.text)}</div>`;
     case "attachment": case "image_generated": {
@@ -365,7 +365,9 @@ async function importFiles(files) {
     toast(T("importing") + " " + f.name);
     const r = await fetch("/api/import", { method: "POST", headers: { "X-Pisec-Token": TOKEN, "X-Filename": encodeURIComponent(f.name), "content-type": "application/zip" }, body: f });
     const s = await r.json();
-    const msg = s.ok
+    const msg = s.skipped
+      ? `${f.name}: ${lang === "ru" ? s.skipped.ru : s.skipped.en}`
+      : s.ok
       ? `${T("imported")}: ${SRC[s.source] || s.source} — ${s.conversations} (${s.newConversations} new), +${s.newMessages} ${T("messages")}${s.warnings.length ? `, ${s.warnings.length} warnings` : ""}`
       : `${T("error")}: ${f.name}: ${s.error}`;
     alert(msg);

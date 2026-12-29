@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildBigChatGpt, buildFixtureSet, DEFAULT_SEED } from "./index.ts";
+import { buildClaudeSplitExport } from "./claude-split.ts";
 
 const USAGE = "Usage: bun run fixtures [--big] [--seed N]\n  Writes fictional ChatGPT / Claude exports to fixtures/out/ (git-ignored).";
 
@@ -19,6 +20,12 @@ export function fixturesCli(args: string[], out: string, log: (s: string) => voi
   for (const [name, bytes] of Object.entries(buildFixtureSet(seed))) {
     writeFileSync(join(out, name), bytes);
     log(`${name}\t${bytes.length} bytes`);
+  }
+  const split = join(out, "claude-split");
+  mkdirSync(split, { recursive: true });
+  for (const [name, bytes] of Object.entries(buildClaudeSplitExport({ seed }).files)) {
+    writeFileSync(join(split, name), bytes);
+    log(`claude-split/${name}\t${bytes.length} bytes`);
   }
   if (big) {
     const b = buildBigChatGpt({ seed });
